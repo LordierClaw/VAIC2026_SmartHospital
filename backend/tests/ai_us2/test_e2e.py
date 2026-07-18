@@ -2,8 +2,9 @@ import json
 from pathlib import Path
 
 import pytest
+import pandas as pd
 
-from backend.ai_us2.cli import unlock_test
+from backend.ai_us2.cli import unlock_test, _training_frame
 from backend.ai_us2.cli import run_all
 
 
@@ -41,3 +42,31 @@ def test_unlock_test_evaluates_locked_split_and_refuses_second_open(tmp_path: Pa
     assert (artifact_dir / "metrics/locked_test_summary.json").exists()
     with pytest.raises(PermissionError, match="already opened"):
         unlock_test(config, artifact_dir)
+
+
+def test_training_frame_features_do_not_come_from_label_targets() -> None:
+    snapshots = pd.DataFrame({
+        "encounter_id": ["enc-1"],
+        "workload_ahead_min": [12.0],
+        "staff_capacity": [2.0],
+        "mobility_band": ["FAST"],
+        "readiness_state": ["READY_IN_QUEUE"],
+        "explicit_return_delay_min": [3.0],
+        "service_group_count": [4],
+        "expected_work_units": [5.0],
+        "incident_regime": ["NORMAL"],
+    })
+    labels = pd.DataFrame({
+        "encounter_id": ["enc-1"],
+        "queue_wait_if_ready_min": [99.0],
+        "patient_ready_delay_min": [88.0],
+        "ready_when_called": [1],
+        "hospital_caused_wait_min": [777.0],
+        "service_duration_min": [666.0],
+        "label_available": [True],
+    })
+    frame = _training_frame(snapshots, labels)
+    assert frame.loc[0, "workload_ahead_min"] == 12.0
+    assert frame.loc[0, "active_server_count"] == 2.0
+    assert frame.loc[0, "explicit_return_delay_min"] == 3.0
+    assert frame.loc[0, "queue_wait_if_ready_min"] == 99.0

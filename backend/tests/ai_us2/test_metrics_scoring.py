@@ -54,3 +54,22 @@ def test_score_has_exact_weight_total() -> None:
     assert gates.passed is True
     assert 0 <= result["score"] <= 100
     assert sum(result["weights"].values()) == 100
+
+
+def test_configured_release_minimums_are_hard_gates() -> None:
+    metrics = {
+        "hard_violations": 0,
+        "future_leakage_violations": 0,
+        "critical_scenario_failures": 0,
+        "unknown_gap_ratio": 0.0,
+        "batch_p95_ms": 100.0,
+        "solver_success_rate": 1.0,
+        "worst_subgroup_p90_degradation": 0.0,
+        "completion_reduction": 0.0,
+        "wait_mae_skill": 0.0,
+        "p90_coverage": 0.50,
+        "ready_brier_skill": -0.1,
+    }
+    gates = evaluate_hard_gates(metrics)
+    assert gates.passed is False
+    assert {"completion_reduction", "wait_mae_skill", "p90_coverage", "ready_brier_skill"} <= set(gates.failures)

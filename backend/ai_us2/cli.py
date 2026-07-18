@@ -47,9 +47,9 @@ def run_all(
     _write_combined_data(run_dir, split_data)
     atomic_write_json(run_dir / "data/split_manifest.json", _split_manifest(cfg, False))
 
-    train_frame = _training_frame(split_data["train"]["labels"])
-    calibration_frame = _training_frame(split_data["calibration"]["labels"])
-    validation_frame = _training_frame(split_data["validation"]["labels"])
+    train_frame = _training_frame(split_data["train"]["snapshots"], split_data["train"]["labels"])
+    calibration_frame = _training_frame(split_data["calibration"]["snapshots"], split_data["calibration"]["labels"])
+    validation_frame = _training_frame(split_data["validation"]["snapshots"], split_data["validation"]["labels"])
     baseline = fit_baselines(train_frame)
     bundle = train_model_bundle(
         train_frame,
@@ -98,6 +98,10 @@ def unlock_test(config_path: Path, run_dir: Path) -> Path:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     if manifest.get("locked_test_opened"):
         raise PermissionError("locked test already opened for this run")
+    if _sha256(config_path) != manifest.get("config_sha256"):
+        raise ValueError("config hash differs from frozen validation run")
+    if _git("rev-parse HEAD") != manifest.get("git_commit"):
+        raise ValueError("git commit differs from frozen validation run")
     manifest["locked_test_opened"] = True
     atomic_write_json(manifest_path, manifest)
 
@@ -111,9 +115,9 @@ def unlock_test(config_path: Path, run_dir: Path) -> Path:
     locked["snapshots"].to_parquet(run_dir / "data/locked_test_snapshots.parquet", index=False)
     locked["labels"].to_parquet(run_dir / "data/locked_test_labels.parquet", index=False)
 
-    train_frame = _training_frame(train["labels"])
-    calibration_frame = _training_frame(calibration["labels"])
-    locked_frame = _training_frame(locked["labels"])
+    train_frame = _training_frame(train["snapshots"], train["labels"])
+    calibration_frame = _training_frame(calibration["snapshots"], calibration["labels"])
+    locked_frame = _training_frame(locked["snapshots"], locked["labels"])
     baseline = fit_baselines(train_frame)
     bundle = train_model_bundle(train_frame, calibration_frame, preset="fast", feature_groups={"behavior", "complexity", "projected_load"})
     evaluation = _evaluate_split("locked_test", locked, locked_frame, bundle, baseline, cfg, train_frame)
@@ -196,17 +200,49 @@ def _write_evaluation_artifacts(run_dir: Path, evaluation: dict[str, Any], prefi
     pd.DataFrame([{"subgroup": "all", "worst_subgroup_p90_degradation": evaluation["summary"]["worst_subgroup_p90_degradation"]}]).to_csv(run_dir / f"metrics/{prefix}subgroup_metrics.csv", index=False)
 
 
-def _training_frame(labels: pd.DataFrame) -> pd.DataFrame:
+def _training_frame(snapshots: pd.DataFrame, labels: pd.DataFrame) -> pd.DataFrame:
     if labels.empty:
         return pd.DataFrame({"queue_wait_if_ready_min": [0.0], "patient_ready_delay_min": [0.0], "ready_when_called": [1], "label_available": [True]})
-    frame = labels.copy()
-    frame["workload_ahead_min"] = frame["hospital_caused_wait_min"] * 1.5 + frame["service_duration_min"]
-    frame["active_server_count"] = 1
-    frame["readiness_state"] = "READY_IN_QUEUE"
-    frame["explicit_return_delay_min"] = frame["patient_ready_delay_min"]
-    frame["service_group_count"] = 1
-    frame["expected_work_units"] = frame["service_duration_min"].clip(lower=1)
-    frame["incident_regime"] = frame.get("scenario_name", "NORMAL")
+    target_columns = [
+        "encounter_id",
+        "candidate_resource_id",
+        "queue_wait_if_ready_min",
+        "patient_ready_delay_min",
+        "ready_when_called",
+        "label_available",
+        "active_travel_min",
+        "scenario_name",
+        "mobility_band",
+        "appointment_source",
+        "specialty",
+        "shift",
+    ]
+    frame = labels[[column for column in target_columns if column in labels]].copy()
+    safe_columns = [
+        "encounter_id",
+        "workload_ahead_min",
+        "staff_capacity",
+        "mobility_band",
+        "readiness_state",
+        "explicit_return_delay_min",
+        "service_group_count",
+        "expected_work_units",
+        "incident_regime",
+    ]
+    safe = snapshots[[column for column in safe_columns if column in snapshots]].drop_duplicates("encounter_id")
+    frame = frame.merge(safe, on="encounter_id", how="left", suffixes=("", "_feature"))
+    for column in ("mobility_band", "scenario_name"):
+        feature_column = f"{column}_feature"
+        if feature_column in frame:
+            frame[column] = frame[feature_column].combine_first(frame.get(column))
+            frame = frame.drop(columns=[feature_column])
+    frame["workload_ahead_min"] = pd.to_numeric(frame.get("workload_ahead_min", 0), errors="coerce").fillna(0.0)
+    frame["active_server_count"] = pd.to_numeric(frame.get("staff_capacity", 1), errors="coerce").fillna(1.0).clip(lower=1)
+    frame["readiness_state"] = frame.get("readiness_state", "READY_IN_QUEUE").fillna("READY_IN_QUEUE")
+    frame["explicit_return_delay_min"] = pd.to_numeric(frame.get("explicit_return_delay_min", 0), errors="coerce").fillna(0.0)
+    frame["service_group_count"] = pd.to_numeric(frame.get("service_group_count", 1), errors="coerce").fillna(1.0)
+    frame["expected_work_units"] = pd.to_numeric(frame.get("expected_work_units", 1), errors="coerce").fillna(1.0)
+    frame["incident_regime"] = frame.get("incident_regime", "NORMAL").fillna("NORMAL")
     return frame
 
 
@@ -278,10 +314,18 @@ def _future_leakage_violations(snapshots: pd.DataFrame) -> int:
 
 
 def _subgroup_degradation(labels: pd.DataFrame) -> float:
-    required = {"mobility_band", "appointment_source", "scenario_name"}
+    required = {"mobility_band", "appointment_source", "scenario_name", "step_elapsed_min"}
     if labels.empty or not required.issubset(labels.columns):
         return 1.0
-    return 0.0
+    global_p90 = max(float(pd.to_numeric(labels["step_elapsed_min"], errors="coerce").quantile(0.9)), 1e-9)
+    worst = 0.0
+    for column in ("mobility_band", "appointment_source", "scenario_name"):
+        for _, group in labels.groupby(column, dropna=False):
+            if len(group) < 50:
+                continue
+            group_p90 = float(pd.to_numeric(group["step_elapsed_min"], errors="coerce").quantile(0.9))
+            worst = max(worst, (group_p90 - global_p90) / global_p90)
+    return max(0.0, worst)
 
 
 def _select_champion(metrics: dict[str, Any], gates) -> tuple[str, str]:

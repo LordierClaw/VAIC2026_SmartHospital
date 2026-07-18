@@ -22,14 +22,24 @@ class GateResult:
 def evaluate_hard_gates(metrics: dict[str, float], config: Any | None = None) -> GateResult:
     gates = getattr(config, "release_gates", config)
     max_unknown_gap_ratio = getattr(gates, "max_unknown_gap_ratio", 0.02)
+    min_wait_mae_skill = getattr(gates, "min_wait_mae_skill", 0.05)
+    p90_coverage_min = getattr(gates, "p90_coverage_min", 0.85)
+    p90_coverage_max = getattr(gates, "p90_coverage_max", 0.95)
+    min_ready_brier_skill = getattr(gates, "min_ready_brier_skill", 0.0)
+    min_completion_reduction = getattr(gates, "min_completion_reduction", 0.05)
     max_subgroup_p90_degradation = getattr(gates, "max_subgroup_p90_degradation", 0.05)
+    max_hard_violations = getattr(gates, "max_hard_violations", 0)
     max_batch_p95_ms = getattr(gates, "max_batch_p95_ms", 500)
     failures: list[str] = []
     checks = [
-        ("hard_violations", metrics.get("hard_violations", 0) > 0),
+        ("hard_violations", metrics.get("hard_violations", 0) > max_hard_violations),
         ("future_leakage_violations", metrics.get("future_leakage_violations", 0) > 0),
         ("critical_scenario_failures", metrics.get("critical_scenario_failures", 0) > 0),
         ("unknown_gap_ratio", metrics.get("unknown_gap_ratio", 0) > max_unknown_gap_ratio),
+        ("completion_reduction", metrics.get("completion_reduction", float("-inf")) < min_completion_reduction),
+        ("wait_mae_skill", metrics.get("wait_mae_skill", float("-inf")) < min_wait_mae_skill),
+        ("p90_coverage", not (p90_coverage_min <= metrics.get("p90_coverage", float("-inf")) <= p90_coverage_max)),
+        ("ready_brier_skill", metrics.get("ready_brier_skill", float("-inf")) < min_ready_brier_skill),
         ("worst_subgroup_p90_degradation", metrics.get("worst_subgroup_p90_degradation", 0) > max_subgroup_p90_degradation),
         ("batch_p95_ms", metrics.get("batch_p95_ms", 0) > max_batch_p95_ms),
         ("solver_success_rate", metrics.get("solver_success_rate", 1.0) < 0.999),

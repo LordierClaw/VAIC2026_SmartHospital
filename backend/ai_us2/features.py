@@ -61,6 +61,7 @@ def _build_snapshots(events: pd.DataFrame) -> pd.DataFrame:
                 "modality_count": int(decision_rows.get("modality", pd.Series(dtype=object)).nunique()),
                 "expected_work_units": float(pd.to_numeric(decision_rows.get("expected_work_units", pd.Series([1.0])), errors="coerce").fillna(1.0).sum()),
                 "max_dependency_depth": int(pd.to_numeric(decision_rows.get("dependency_depth", pd.Series([0])), errors="coerce").fillna(0).max()),
+                "explicit_return_delay_min": _explicit_return_delay(available, prediction_time),
                 "mobility_band": _last_value(available, "mobility_band", "UNKNOWN"),
                 "readiness_state": _last_value(available, "readiness_state", "UNKNOWN"),
                 "appointment_source": _last_value(available, "appointment_source", "unknown"),
@@ -147,6 +148,15 @@ def _not_ready_minutes(group: pd.DataFrame) -> float:
         if not later.empty:
             total += minutes_between(start, later.iloc[0]["event_time"])
     return total
+
+
+def _explicit_return_delay(frame: pd.DataFrame, prediction_time: pd.Timestamp) -> float:
+    if "expected_return_at" not in frame:
+        return 0.0
+    values = pd.to_datetime(frame["expected_return_at"].dropna(), utc=True)
+    if values.empty:
+        return 0.0
+    return max(0.0, (values.iloc[-1] - pd.Timestamp(prediction_time)).total_seconds() / 60)
 
 
 def _last_value(frame: pd.DataFrame, column: str, default: object) -> object:
