@@ -1,26 +1,32 @@
-# Smart Hospital MVP — nghiệp vụ, dữ liệu, AI và kiến trúc hiện tại
+# Smart Hospital — nghiệp vụ, dữ liệu, kiến trúc hiện tại và thiết kế AI mục tiêu
 
 > - Cập nhật: 2026-07-18
+> - Phiên bản tài liệu: **2.0 — bổ sung thiết kế model, sinh dữ liệu, đánh giá và MLOps**
 > - Phạm vi: MVP hackathon quản lý hành trình khám ngoại trú tại một bệnh viện giả lập
-> - Trạng thái tài liệu: mô tả **đúng hiện trạng repository**, đồng thời chỉ rõ **nghiệp vụ đích**, **điểm còn thiếu** và **vị trí có thể dùng AI**
+> - Trạng thái tài liệu: mô tả **đúng hiện trạng repository** và tách riêng **kiến trúc AI mục tiêu** chưa được huấn luyện/tích hợp
 > - Lưu ý: toàn bộ bệnh viện, người bệnh, nhân viên, kết quả và giá trong demo là dữ liệu tổng hợp; hệ thống không phải phần mềm y tế đã được thẩm định và không được dùng với dữ liệu người bệnh thật.
+> - Nguyên tắc bằng chứng: model chỉ được gọi là “đạt” sau khi vượt baseline trên tập kiểm thử **dữ liệu thật, tách theo thời gian**, qua shadow mode và các cổng an toàn. Kết quả trên dữ liệu synthetic không được dùng để tuyên bố hiệu quả thực tế.
 
 ## 1. Mục đích tài liệu
 
-Tài liệu này là nguồn tham chiếu thống nhất cho bốn nhóm công việc:
+Tài liệu này là nguồn tham chiếu thống nhất cho sáu nhóm công việc:
 
 1. Hiểu luồng nghiệp vụ khám ngoại trú mà sản phẩm đang mô phỏng.
 2. Đối chiếu nghiệp vụ mong muốn với phần đã triển khai trong backend và frontend.
 3. Xác định dữ liệu phải ghi nhận để phân tích vận hành và xây dựng mô hình AI sau này.
 4. Chỉ ra ranh giới giữa quy tắc nghiệp vụ, heuristic hiện tại và bài toán thực sự cần AI.
+5. Chốt candidate model, chiến lược train/sinh dữ liệu, metric, validation, MLOps và cổng nghiệm thu cho US1–US3.
+6. Biến các khoảng trống ở mục 17 thành remediation có owner gợi ý và acceptance criteria, nhưng không giả định code đã được sửa.
 
-Tài liệu dùng bốn nhãn:
+Tài liệu dùng sáu nhãn:
 
 | Nhãn | Ý nghĩa |
 | --- | --- |
 | **Đã có** | Đã tồn tại trong code và có thể chạy trong MVP. |
 | **Mock/heuristic** | Có giao diện hoặc thuật toán minh họa nhưng chưa phải tích hợp thật hay mô hình AI. |
 | **Thiếu** | Chưa có trong code hiện tại. |
+| **Kiến trúc đích** | Thiết kế được đề xuất trong tài liệu này; chưa mặc nhiên tồn tại trong repository. |
+| **Cổng nghiệm thu** | Metric/ngưỡng bắt buộc trước khi model được chuyển từ offline sang shadow/canary/production. |
 | **US1/US2/US3** | Thuộc một trong ba use case AI đã chốt; mọi bài toán AI khác nằm ngoài phạm vi. |
 
 ## 2. Kết luận nhanh về hiện trạng
@@ -46,6 +52,10 @@ Tuy nhiên, đây vẫn là MVP trình diễn:
 - Hồ sơ bệnh án chưa có chữ ký/xác nhận điện tử, versioning, chuẩn liên thông hay đầy đủ trường theo hồ sơ bệnh án thật.
 - Tài khoản **Nhân viên y tế** đang gộp lễ tân, điều dưỡng, kỹ thuật viên và dược sĩ vào role kỹ thuật `ops`.
 - Dữ liệu tổng hợp phù hợp để demo pipeline và kiểm thử, không đủ giá trị để huấn luyện mô hình quyết định lâm sàng.
+
+Phần 14 của bản 2.0 mô tả **kiến trúc AI mục tiêu**, không thay đổi sự thật rằng repository hiện chưa có model đã huấn luyện. Với quy mô khoảng 500 encounter/30 ngày, model mạnh có thể được benchmark để kiểm tra pipeline nhưng chưa đủ bằng chứng cho production. Model không được chọn chỉ vì “lớn” hoặc “deep”; model được chọn theo Pareto **chất lượng dự báo – calibration – độ trễ – chi phí – khả năng triển khai tại chỗ**, và phải thắng baseline trên dữ liệu thật.
+
+Lựa chọn nhanh: US2 dùng TabPFN-3/Chronos-2 để dự báo rồi CP-SAT tối ưu route; US1 dùng TabPFN-3 cho no-show/wait và Chronos-2 cho tải; US3 dùng Chronos-2, benchmark TFT/Moirai 2.0 khi đủ lịch sử; synthetic dùng simulator + TabDiff/REaLTabFormer/TimeDP. GPT-5.6 chỉ sinh text/scenario synthetic không PHI, không tham gia quyết định online.
 
 ## 3. Cơ sở nghiệp vụ tham khảo tại Việt Nam
 
@@ -94,7 +104,7 @@ Hệ thống không loại bỏ hàng chờ. Nó làm hàng chờ nhìn thấy �
 - Tích hợp căn cước/VNeID, OTP, định danh người bệnh thật.
 - Push notification, SMS, Zalo, kiosk, màn hình gọi số hoặc loa thật.
 - Bản đồ trong nhà, định vị thời gian thực, beacon hoặc đo quãng đường thực.
-- Mô hình AI đã huấn luyện hoặc quyết định lâm sàng tự động.
+- Tích hợp model AI đã huấn luyện vào implementation hiện tại; kiến trúc mục tiêu được đặc tả ở §14 nhưng chưa tồn tại trong code. Quyết định lâm sàng tự động tiếp tục nằm ngoài phạm vi.
 - Chứng nhận tuân thủ, vận hành production hoặc lưu dữ liệu y tế thật.
 
 ## 5. Luồng nghiệp vụ đích
@@ -439,6 +449,82 @@ Dữ liệu này tốt cho demo join, export, dashboard và pipeline ML. Nó kh�
 
 Không dùng accuracy cao trên dữ liệu này để tuyên bố mô hình có giá trị y khoa.
 
+### 9.5. Mục đích và ranh giới của dữ liệu tổng hợp thế hệ mới
+
+Generator hiện tại vẫn được giữ làm **baseline tái lập** cho test nghiệp vụ. Kiến trúc đích bổ sung dữ liệu tổng hợp bằng model mạnh, nhưng không biến synthetic data thành “sự thật thay thế” cho bệnh viện:
+
+- Dùng cho unit/integration/E2E test, kiểm tra schema, stress test hàng chờ, mô phỏng edge case và khởi tạo pipeline ML.
+- Chỉ dùng để augment tập train khi ablation trên **real temporal holdout** chứng minh có lợi; không đưa synthetic row vào validation, calibration, test hay external validation.
+- Không dùng dữ liệu synthetic để thẩm định an toàn, fairness, hiệu quả lâm sàng hoặc tuyên bố model production.
+- Không sinh nhãn tối ưu trực tiếp từ một LLM. Nhãn wait/service/TAT phải đến từ simulator có state machine hoặc từ timestamp thật; nếu không, model đích chỉ học lại giả định của model sinh dữ liệu.
+- Generator học từ dữ liệu thật chỉ được fit trên **real-train split** đã khử định danh. Real-validation và real-test không bao giờ được nhìn thấy bởi generator.
+
+### 9.6. Pipeline sinh dữ liệu huấn luyện đề xuất
+
+```mermaid
+flowchart LR
+    A["Real-train đã pseudonymize"] --> B["Data profile và constraint"]
+    B --> C["TabDiff: hồ sơ/appointment/task hỗn hợp"]
+    B --> D["Chronos-2: kịch bản arrival/load có covariate"]
+    C --> E["Discrete-event simulator"]
+    D --> E
+    F["GPT-5.6 Sol: thiết kế edge-case không PHI"] --> E
+    E --> G["State machine + catalog + capacity validator"]
+    G --> H["Privacy, fidelity, utility audit"]
+    H -->|đạt| I["Kho synthetic có manifest"]
+    H -->|không đạt| J["Loại bỏ hoặc huấn luyện lại"]
+    I --> K["Real train + tỷ lệ synthetic được kiểm soát"]
+    K --> L["Model train"]
+    L --> M["Đánh giá chỉ trên real holdout"]
+```
+
+1. **Profile và constraint**: tạo data dictionary, khóa ngoại, enum, đơn vị, range, dependency, state transition và quy tắc timestamp. Đây là nguồn sự thật; model sinh không được tự sửa rule.
+2. **Hồ sơ dạng bảng/quan hệ**: dùng **TabDiff** cho bảng mixed-type; dùng **REaLTabFormer** cho parent–child sau khi đủ dữ liệu seed đã de-identify. Sinh có điều kiện theo khoa, nguồn ca, nhóm tuổi, mobility và edge-case đã phê duyệt; constraint engine vẫn kiểm soát PK/FK/cardinality.
+3. **Chuỗi nhu cầu**: dùng **Chronos-2** tạo các quỹ đạo xác suất của arrival/service load có known-future covariate như lịch làm việc, ngày nghỉ và capacity. Chuỗi này chỉ là input cho simulator, không phải ground truth đánh giá model forecast.
+4. **Event log**: dùng discrete-event simulation theo queue discipline, capacity, service-time distribution, result TAT, dependency và graph di chuyển. **TimeDP** chỉ được benchmark như challenger tạo residual/trajectory khi đã có chuỗi thật đủ dài; simulator vẫn là lớp bảo toàn state machine và taxonomy/version.
+5. **Free text demo**: chỉ khi UI cần ghi chú/triệu chứng giả, dùng **GPT-5.6 Sol** để thiết kế taxonomy và edge-case; dùng **GPT-5.6 Terra** cho sinh khối lượng lớn với Structured Outputs. Không gửi PHI thật, không dùng text này làm feature/label của US1–US3, luôn chạy terminology/constraint validator. Nếu bắt buộc on-prem, benchmark `gpt-oss-120b` như phương án thay thế nhưng không mặc nhiên coi tương đương.
+6. **Hậu kiểm**: repair chỉ được sửa lỗi hình thức xác định trước; row vi phạm dependency, capacity, time order hoặc khóa ngoại phải bị loại, không được âm thầm “đoán” lại.
+7. **Lineage**: mỗi batch lưu `generator_name`, model/checkpoint, code commit, prompt hash, random seed, real-train dataset ID, privacy budget, constraint version, timestamp và report đánh giá.
+
+**Vì sao không dùng một LLM rất lớn để sinh toàn bộ CSV**: LLM mạnh ở kịch bản/text nhưng không bảo đảm khóa ngoại, phân bố số, time-to-event, queue conservation hay privacy. Thiết kế hybrid dùng diffusion cho bảng, foundation model cho chuỗi, simulator cho quy luật và LLM chỉ cho phần ngữ nghĩa là mạnh hơn đồng thời kiểm soát được.
+
+### 9.7. Model sinh dữ liệu và phương án dự phòng
+
+| Thành phần | Champion đề xuất | Challenger/baseline | Điều kiện sử dụng |
+| --- | --- | --- | --- |
+| Bảng mixed-type một thực thể | **TabDiff** | TabSyn; CTGAN/TVAE chỉ làm baseline | Chỉ fit trên real-train; đánh giá theo từng subgroup và rare category. |
+| Dữ liệu nhiều bảng | **REaLTabFormer** theo parent→child + constraint engine | SDV/HMA hoặc generator rule hiện tại | Chỉ dùng sau khi đủ seed đã de-identify; khóa ngoại, cardinality và uniqueness phải đạt 100%. |
+| Arrival/load scenario | **Chronos-2** quantile/sampling có covariate | block bootstrap; seasonal profile | Chỉ cung cấp scenario cho simulator; không dùng chính scenario này để test Chronos-2 của US3. |
+| Event/time series cấp encounter | Discrete-event simulator; **TimeDP** chỉ làm challenger cho residual/trajectory sau khi đủ real seed | Generator `random.Random` hiện tại | State machine, capacity, timestamp và dependency là hard constraint; TimeDP không được tự tạo transition trái rule. |
+| Ghi chú demo/edge-case | **GPT-5.6 Sol** cho thiết kế; **GPT-5.6 Terra** cho batch | Template được bác sĩ duyệt; `gpt-oss-120b` on-prem | Synthetic-only, Structured Outputs, không PHI, không tạo nhãn vận hành/lâm sàng. |
+
+Tên model là **candidate tại ngày 18/07/2026**, không phải pin vĩnh viễn. Khi tái huấn luyện phải chạy lại benchmark champion–challenger; license, data residency, khả năng on-prem, latency và chi phí là tiêu chí bắt buộc bên cạnh độ chính xác.
+
+### 9.8. Đánh giá chất lượng, utility và privacy của dữ liệu synthetic
+
+Không có một “synthetic quality score” duy nhất. Mỗi batch phải vượt cả bốn nhóm sau; bảng ghi ngưỡng khởi tạo cho pilot, sau đó hội đồng dữ liệu của bệnh viện hiệu chỉnh bằng bootstrap confidence interval.
+
+| Nhóm | Metric bắt buộc | Cổng khởi tạo |
+| --- | --- | --- |
+| Schema/logic | FK, unique, enum/range/unit, state transition, dependency acyclic, time order | **100%** hard constraint hợp lệ; 0 identifier thật; 0 event đi ngược state machine. |
+| Fidelity đơn biến | KS/Wasserstein cho số; total variation/Jensen–Shannon cho category; missingness delta | Báo cáo theo cột và subgroup; không cột trọng yếu nào vượt tolerance được data owner phê duyệt. |
+| Fidelity đa biến/chuỗi | Correlation error, MMD, transition matrix distance, path-length, inter-arrival/service/TAT distribution, peak-load profile | 95% metric nằm trong bootstrap envelope của real-train; rare path không bị mất hoặc phóng đại ngoài giới hạn. |
+| Diversity/coverage | duplicate rate, category/edge-case coverage, nearest-neighbor distance | Exact duplicate ngoài các row phổ biến cho phép = 0; duplicate batch <1%; edge-case trong manifest đạt 100% target. |
+| Utility | TSTR so với TRTR; train-real+synthetic so với train-real; calibration/fairness trên real-test | TSTR đạt tối thiểu 90% metric chính của TRTR; augmentation chỉ được giữ nếu real-test cải thiện và không làm xấu calibration/fairness quá tolerance. |
+| Privacy thực nghiệm | membership-inference advantage/AUC, attribute inference, record linkage, DCR/NNDR tail, exact-match audit | MIA AUC ≤0,55 và 95% CI chứa 0,5; không exact match nhạy cảm; không release nếu attack vượt ngưỡng. |
+| Privacy hình thức | Differential privacy nếu batch được chia sẻ ngoài vùng kiểm soát | Ghi rõ `(epsilon, delta)`, accountant và composition; privacy officer phê duyệt ngân sách. Không tuyên bố “ẩn danh” chỉ vì dữ liệu do model sinh. |
+
+Tỷ lệ augmentation phải được thử theo ablation `0% / 10% / 25% / 50% synthetic`; chọn tỷ lệ nhỏ nhất mang lại cải thiện có ý nghĩa trên real-test. Không lặp vòng train-generator → train-model → sinh tiếp nhiều thế hệ vì dễ khuếch đại bias và model collapse.
+
+### 9.9. Điều kiện tối thiểu trước khi dùng synthetic để train model production
+
+- Có real-train đủ dài, đại diện ít nhất các ngày trong tuần, mùa/đợt cao điểm và thay đổi vận hành; 30 ngày hiện tại chưa đạt.
+- Có real-validation, real-test theo thời gian và nếu có thể một cơ sở ngoài train; tất cả hoàn toàn cô lập khỏi generator.
+- Có lawful purpose, de-identification, quyền truy cập và privacy review cho việc fit generator.
+- Có report fidelity–utility–privacy được version hóa và reviewer độc lập phê duyệt.
+- Có ablation chứng minh model real+synthetic tốt hơn real-only; nếu không, synthetic chỉ ở lại phạm vi test/simulation.
+- Nếu chỉ có dữ liệu hiện tại, mọi model mang nhãn **demo/offline research**, không chuyển sang shadow với người bệnh thật.
+
 ## 10. Mô hình dữ liệu backend
 
 ### 10.1. Nhóm bảng nghiệp vụ lõi
@@ -477,6 +563,8 @@ Không dùng accuracy cao trên dữ liệu này để tuyên bố mô hình có
 | `clinical_features` | Lý do khám, mã triệu chứng, khởi phát, mức độ, nhóm bệnh, chẩn đoán sơ bộ/cuối, outcome, tiền sử. |
 | `operational_snapshots` | Số người chờ, nhân viên hoạt động, phòng khả dụng, thiết bị, tải, cao điểm, thời tiết mock. |
 | `patient_feedback` | Hài lòng, cảm nhận chờ, hiểu hướng dẫn, nhóm phàn nàn, ý định quay lại, quay lại trong 30 ngày. |
+
+Tên nhóm “phục vụ AI” trong schema hiện tại không đồng nghĩa mọi cột được phép vào model. Allowlist §15.12 là contract có hiệu lực: vitals/clinical/diagnosis/result/prescription mặc định bị loại khỏi US1–US3; thuộc tính nhạy cảm nằm trong audit store có kiểm soát để đánh giá fairness, không tự động là training feature.
 
 ### 10.4. Event contract
 
@@ -539,6 +627,8 @@ Lưu ý kỹ thuật cần sửa trước khi coi đây là data contract ổn �
 - `events.csv` raw và CSV event riêng có schema khác nhau; endpoint `events/export.csv` còn chứa `patient_name` và không nên dùng với dữ liệu thật khi chưa de-identify.
 - `vitals.csv`, `clinical.csv`, `operations.csv` và `feedback.csv` chưa tự lọc `is_synthetic` một cách tường minh. Khi database bắt đầu có dữ liệu thật, nhãn `synthetic_only` trong manifest không đủ ngăn rò rỉ; mỗi truy vấn export phải join về encounter/patient và cưỡng chế bộ lọc.
 - Chưa có data dictionary/version cho từng cột, đơn vị đo, nullability và enum.
+
+**Quyết định contract bản 2.0**: trong profile `demo/synthetic`, mọi appointment/encounter/event tạo từ UI hoặc seed đều mang provenance `source_environment=demo` và `is_synthetic=1`; trong profile production, seed/demo account bị vô hiệu và dữ liệu thật luôn `is_synthetic=0`. Không suy nhãn từ loại tài khoản tại lúc export. Mỗi row con kế thừa provenance từ encounter/patient bằng constraint/trigger hoặc service trung tâm. Quyết định này giải quyết bất nhất test nêu ở §18 nhưng vẫn cần code/migration/test trước khi đổi trạng thái implementation.
 
 ## 12. Kiến trúc backend hiện tại
 
@@ -743,6 +833,14 @@ AI của dự án chỉ tập trung vào ba use case, theo thứ tự bắt bu�
 
 Queue, dependency, điều kiện chuẩn bị, gom dịch vụ theo điểm phục vụ, quyền truy cập và audit vẫn là rule xác định. AI chỉ dự báo hoặc xếp hạng trong tập hợp lựa chọn hợp lệ và luôn có heuristic fallback. Dự án không làm AI chẩn đoán, gợi ý chỉ định xét nghiệm, đọc kết quả, kê đơn hoặc triage lâm sàng.
 
+| Use case | Hiện trạng code | Kiến trúc mục tiêu trong bản 2.0 |
+| --- | --- | --- |
+| US2 | Heuristic `active cases`, `queue_wait + travel` | TabPFN-3/Chronos-2 predictors + calibrated uncertainty + constrained rolling-horizon optimizer. |
+| US1 | Đếm appointment và gắn nhãn mock | TabPFN-3 no-show/wait + Chronos-2 load + preference/capacity-aware ranker. |
+| US3 | Chưa có model; dữ liệu synthetic | Chronos-2 hierarchical probabilistic forecast; material/equipment chỉ sau khi đủ contract. |
+
+Các tên model ở cột mục tiêu là candidate được kiểm tra tại ngày 18/07/2026, không phải tuyên bố đã triển khai hoặc bảo đảm luôn thắng baseline.
+
 ### 14.2. US2 — gợi ý bác sĩ và tối ưu lộ trình khám
 
 **Mục tiêu**: giảm tổng thời gian từ khi người bệnh đến viện đến khi hoàn tất cận lâm sàng, đủ kết quả và quay lại bác sĩ khám lượt cuối.
@@ -798,11 +896,186 @@ US3 chưa nên dự báo lượng vật tư khi chưa có mapping dịch vụ–
 
 ### 14.5. Lộ trình triển khai AI
 
-1. **Phase 1 — US2**: chuẩn hóa timestamp và queue snapshot, giữ heuristic hiện tại làm baseline, dự báo ETA/TAT, rồi mới xếp hạng bác sĩ và chuỗi điểm đến.
-2. **Phase 2 — US1**: bổ sung preference của người bệnh và capacity thật, sau đó xếp hạng slot dựa trên wait/load prediction.
-3. **Phase 3 — US3 nếu còn thời gian**: trước hết forecast lượt bệnh nhân/dịch vụ; chỉ mở rộng sang vật tư/thiết bị sau khi có inventory/equipment data contract.
+0. **Phase 0 — instrumentation**: đóng event/label/feature contract, decision/exposure log, timezone, queue episode, data quality và heuristic baseline; chưa train model nếu snapshot không tái tạo point-in-time.
+1. **Phase 1 — US2**: benchmark TabPFN-3/TFT/CatBoost cho ETA/TAT và Chronos-2 cho tải ngắn hạn; calibrate interval; sau đó mới nối constrained optimizer và replay/shadow.
+2. **Phase 2 — US1**: bổ sung preference/capacity/lifecycle; benchmark TabPFN-3 no-show/wait, Chronos-2 load và ranker; không dùng no-show risk để hạn chế access.
+3. **Phase 3 — US3**: trước hết benchmark Chronos-2/TFT/Moirai 2.0 cho lượt bệnh nhân/dịch vụ và reconcile hierarchy; chỉ mở vật tư/thiết bị sau khi có BOM/inventory/equipment contract.
+4. **Phase 4 — prospective validation**: shadow → human-factors → canary → pilot có đối chứng; model chỉ promote khi qua toàn bộ gate §14.12/§18.1.
 
 Chỉ đưa model vào khi tốt hơn baseline trên dữ liệu theo thời gian, có metric theo subgroup, có giám sát drift và có thể quay lại heuristic ngay khi model lỗi.
+
+### 14.6. Nguyên tắc chọn “model mạnh và hiệu quả”
+
+Không dùng LLM để dự báo số phút chờ, no-show, tải hoặc route. Đây là dữ liệu bảng/chuỗi thời gian có ràng buộc; model chuyên biệt vừa chính xác hơn, rẻ hơn, dễ calibration và dễ triển khai on-prem. Kiến trúc dùng bốn lớp:
+
+1. **Foundation model cho bảng**: `TabPFN-3` làm candidate chất lượng cao cho regression/classification trên dữ liệu vận hành nhỏ–trung bình; dùng checkpoint OOD khi benchmark cho giai đoạn drift. Trọng số public chỉ cho non-commercial evaluation; production phải có giấy phép thương mại hoặc chọn challenger có license phù hợp.
+2. **Foundation model chuỗi thời gian**: `Chronos-2` cho forecast đa biến, probabilistic và known-future covariate; `TabPFN-TS-3` là challenger cho horizon ngắn.
+3. **Model production challenger/fallback**: CatBoost quantile/classification/ranking, AutoGluon stacked ensemble hoặc model tree tương đương. Đây không phải “model đơn giản”; chúng là đối chứng production mạnh, CPU latency thấp và giúp phát hiện khi foundation model chỉ thắng benchmark chung nhưng không thắng dữ liệu bệnh viện.
+4. **Solver xác định**: CP-SAT/min-cost flow/resource-constrained shortest path nhận distribution p50/p90 từ model và tối ưu dưới hard constraint. Solver không được thay bằng reinforcement learning trong pilot vì khó chứng minh an toàn, dễ tạo feedback loop và cần exploration trên người bệnh thật.
+
+Model được promote theo Pareto frontier: metric chính, calibration, worst-subgroup, p95 latency, memory/cost, license/data-residency và khả năng fallback. “Model lớn nhất” không tự động là model tốt nhất.
+
+### 14.7. Model catalog và vai trò cụ thể
+
+| ID | Bài toán | Champion candidate | Challenger/fallback | Output đã calibration | Không được làm |
+| --- | --- | --- | --- | --- | --- |
+| `M-US2-WAIT` | Wait/service/result TAT theo candidate room/task | **TabPFN-3 regression ensemble** + conformalized quantile regression | Fine-tuned TFT khi đủ chuỗi; CatBoost `MultiQuantile`; queueing baseline | p10/p50/p90, interval, OOD/fallback flag | Không quyết định phòng hợp lệ. |
+| `M-US2-LOAD` | Arrival/queue load 15–240 phút tới | **Chronos-2** multivariate + covariate | TabPFN-TS-3; fine-tuned TFT; seasonal profile | Quantile load theo room/service/horizon | Không tự cấp số/đổi priority. |
+| `M-US2-RANK` | Xếp hạng bác sĩ/phòng hợp lệ | Utility rank từ `M-US2-WAIT` + CatBoostRanker khi đủ exposure log | Hand-tuned weighted score | score, NDCG features, reason codes | Không học mù từ lựa chọn lịch sử; không vượt eligibility. |
+| `OPT-US2` | Chọn chuỗi điểm đến | **Receding-horizon CP-SAT/resource-constrained shortest path** tối ưu robust p90 | Heuristic `wait + travel` hiện tại | route, ETA, optimality gap, violated-soft-constraints | Hard-constraint violation phải bằng 0. |
+| `M-US1-NOSHOW` | Xác suất no-show/late-arrival | **TabPFN-3 binary classifier** + isotonic/temperature calibration | CatBoost classifier; empirical rate | calibrated probability + interval | Không từ chối/giảm quyền đặt lịch. |
+| `M-US1-WAIT` | Wait/load nếu chọn từng slot | **TabPFN-3 regression + Chronos-2 load feature** | CatBoost quantile | p50/p90 wait, expected load | Không tạo capacity giả. |
+| `M-US1-RANK` | Top slot trong preference window | Contextual utility ranker; CatBoost YetiRankPairwise khi có candidate exposure/propensity | Constraint + weighted utility | top-k, utility decomposition, reason codes | Không dùng thuộc tính nhạy cảm để hạn chế access. |
+| `M-US3-DEMAND` | Lượt encounter/service theo giờ/ngày/horizon | **Chronos-2** covariate-informed multivariate probabilistic forecast | Fine-tuned TFT; Moirai 2.0 on-prem; TabPFN-TS-3; seasonal naïve | p10/p50/p90 theo hierarchy | Không dự báo vật tư khi chưa có BOM/transaction. |
+| `REC-US3` | Reconcile hospital→khoa→service | **MinT/shrinkage reconciliation** | bottom-up | forecast cộng khớp hierarchy | Không sửa số thật trong source. |
+| `M-US3-EQUIP` | Tải/downtime hoặc nguy cơ thiếu công suất | Chronos-2 cho utilization; TabPFN-3 cho downtime risk khi có label | capacity threshold | load quantile/risk probability | Không tự lên lịch bảo trì khi chưa có SOP. |
+
+**Candidate không đồng nghĩa champion**. Champion cuối cùng là model thắng protocol và gate tại §14.11–§14.12. Nếu CatBoost hoặc baseline thắng TabPFN/Chronos trên temporal holdout, phải dùng model thắng; cố giữ foundation model chỉ vì mới hơn là sai quy trình.
+
+#### 14.7.1. Chiến lược train/fine-tune theo model
+
+| Model | Cách dùng/train | Objective/tuning | Artifact bắt buộc |
+| --- | --- | --- | --- |
+| TabPFN-3 | Không train từ đầu. Chạy in-context/ensemble trên real-train; benchmark default, binary/regression và OOD checkpoint phù hợp. Fine-tune chỉ khi license/tooling và data đủ. | Chọn ensemble/preprocessor trên temporal validation; calibration riêng. Không chọn theo locked test. | Checkpoint/hash/license, preprocessing, context sampling, ensemble config, calibrator. |
+| Chronos-2 | Zero-shot/in-context là mốc đầu; group các series liên quan và cung cấp past/known-future covariate. Chỉ fine-tune/adapt nếu implementation chính thức hỗ trợ và rolling backtest chứng minh lợi ích. | Weighted quantile loss theo horizon/series; tune context/group/covariate mapping, không tune vào test. | Model revision, context/horizon, frequency, scaler, covariate schema, reconciliation version. |
+| TFT | Chỉ train khi có lịch sử site đủ dài. Dùng encoder window phủ seasonality cần thiết, quantile head `0.1/0.5/0.9`, early stopping. | Search hidden size/head/dropout/learning rate bằng rolling-origin validation; primary WQL, secondary coverage/latency. | Code/env seed, hyperparameter search space/trials, best epoch, checkpoint, calibrator. |
+| CatBoost | Tạo strong production challenger CPU: `MultiQuantile` cho duration, classifier cho no-show, YetiRankPairwise cho ranking khi có exposure log. | Early stopping; class weight/cost threshold chỉ fit validation; monotonic constraint nếu được domain owner phê duyệt. | Feature order/category map, params, trees/hash, threshold/calibrator. |
+| TabDiff/REaLTabFormer/TimeDP | Chỉ fit trên real-train đã de-identify; condition theo scenario/subgroup; generator validation tách khỏi downstream real-test. | Chọn epoch/config theo fidelity + privacy trên train/validation nội bộ; không dùng downstream locked test để lặp chỉnh generator. | Generator/checkpoint, schema/constraint, DP accountant nếu có, seed, synthetic report/manifest. |
+| GPT-5.6 Sol/Terra | Không fine-tune cho MVP; Structured Outputs từ fact bundle synthetic, prompt/version cố định. Sol tạo/duyệt taxonomy-gold scenarios, Terra sinh batch. | SME rubric + rule validator + sample dual review; retry không được thay structured ground truth. | Model ID, prompt hash, JSON schema, input fact hash, output, validator/reviewer result; không PHI. |
+
+Mọi thí nghiệm ghi GPU/CPU/RAM, wall-clock, energy/cost ước tính, batch/online latency và peak memory. Model có metric nhỉnh hơn nhưng vượt SLO/cost/data-residency hoặc license không phù hợp không được promote.
+
+### 14.8. Thiết kế chi tiết US2
+
+#### 14.8.1. US2-A — dự báo wait, service time và result TAT
+
+- Tạo một row cho mỗi `(decision_id, candidate_room_id, service_group_id, prediction_time)`; feature chỉ lấy từ snapshot tại `prediction_time`.
+- `M-US2-WAIT` dự báo riêng `queue_wait_min`, `service_duration_min`, `result_tat_min` và `travel_min`; tổng ETA được Monte Carlo/quantile composition, không cộng p90 một cách ngây thơ.
+- Với label chưa kết thúc tại cutoff, dùng censoring flag và time-to-event evaluation hoặc loại theo rule có version; không điền bằng median tương lai.
+- TabPFN-3 được benchmark ở chế độ regression ensemble. Quantile/CDF sau model được conformalize trên calibration slice; CatBoost MultiQuantile là challenger latency thấp.
+- `M-US2-LOAD` cung cấp forecast tải ngắn hạn để tránh dự báo tĩnh khi nhiều người cùng nhận một gợi ý.
+
+#### 14.8.2. US2-B — xếp hạng bác sĩ
+
+1. Eligibility service lọc theo chuyên khoa, phạm vi hành nghề, ca trực, phòng, gender/language preference hợp lệ và continuity policy.
+2. Mỗi candidate nhận wait p50/p90, workload dự kiến và continuity flag.
+3. Utility mặc định: giảm p90 completion time, giới hạn overload, ưu tiên continuity trong biên được SOP duyệt.
+4. Learning-to-rank chỉ bật khi log đủ `candidate_set`, vị trí hiển thị, action và propensity; dùng inverse-propensity/doubly-robust evaluation để không học lại bias của UI cũ.
+
+#### 14.8.3. US2-C — route optimizer
+
+```text
+minimize  E[visit_completion_time]
+        + lambda_risk * CVaR_90(completion_time)
+        + lambda_move * travel_time
+        + lambda_replan * number_of_replans
+        + soft_penalties approved by SOP
+```
+
+Hard constraint: room–service compatibility, opening/shift/capacity, dependency, preparation, equipment availability, mobility/accessibility và không bỏ task. Optimizer chạy receding horizon sau mỗi event; route đã chọn chỉ bị thay khi lợi ích vượt `replan_margin_min` hoặc candidate hiện tại không còn hợp lệ. Allocation phải congestion-aware: giữ reservation TTL ngắn hoặc đưa projected assignment của các decision đồng thời vào solver để tránh mọi người dồn về một phòng.
+
+#### 14.8.4. US2-D — uncertainty và fallback
+
+Fallback sang heuristic nếu thiếu feature bắt buộc, OOD score vượt ngưỡng, p90–p10 quá rộng, prediction stale, model/feature version không tương thích, inference timeout hoặc drift alarm đỏ. UI hiển thị reason code xác định như `LOWER_P90_WAIT`, `SHORTER_TRAVEL`, `CONTINUITY_OF_CARE`, không diễn giải SHAP như quan hệ nhân quả.
+
+### 14.9. Thiết kế chi tiết US1
+
+US1 không phải một classifier “slot tốt/xấu”. Với mỗi slot hợp lệ trong preference window:
+
+1. `M-US1-WAIT` dự báo p50/p90 wait và tải tại thời điểm phục vụ, dùng capacity thật và forecast walk-in từ Chronos-2.
+2. `M-US1-NOSHOW` dự báo xác suất no-show/late-arrival để bệnh viện dự báo tải và gửi nhắc lịch; xác suất này không được dùng để ẩn slot, overbook tự động hoặc ưu tiên người “dễ đến” hơn nếu chưa có chính sách công bằng được duyệt.
+3. `M-US1-RANK` tối ưu utility gồm phù hợp preference, p90 wait, expected visit duration và load smoothing. Slot ngoài thời gian người bệnh chấp nhận bị loại trước khi model chạy.
+4. UI luôn cho xem slot khác, lưu candidate exposure, vị trí, lựa chọn và override. Acceptance rate chỉ là UX metric phụ vì có thể bị default/position bias.
+5. Nếu triển khai safe contextual bandit sau này, bắt đầu bằng off-policy evaluation, capped exploration và hospital-approved guardrail; không exploration trực tiếp trong MVP/pilot đầu.
+
+### 14.10. Thiết kế chi tiết US3
+
+#### 14.10.1. Forecast hierarchy
+
+Chronos-2 là champion cold-start để forecast đồng thời `encounter_count`, `service_count` theo giờ/ngày, khoa và service code với known-future covariate: lịch hẹn, capacity/shift, ngày trong tuần, ngày nghỉ, chiến dịch, planned downtime. Khi site có lịch sử đủ dài, fine-tune TFT và benchmark Moirai 2.0 on-prem/TabPFN-TS-3 làm challenger; model tốt nhất theo từng horizon có thể khác nhau. Output p10/p50/p90 được reconcile bằng MinT để tổng service khớp khoa và tổng khoa khớp bệnh viện.
+
+Horizon tối thiểu phải benchmark riêng: `1h`, `4h`, `1d`, `7d`, `28d`. Model có thể khác theo horizon; không lấy một metric trung bình che lỗi ở horizon quan trọng.
+
+#### 14.10.2. Vật tư
+
+Chỉ mở sau khi có mapping version hóa `service_code → material_code + quantity`, giao dịch kho theo lô/hạn dùng, hao hụt và lead time. Nhu cầu vật tư được suy từ **distribution lượt dịch vụ × distribution định mức**, sau đó đưa vào stochastic inventory optimizer. Model không tự bịa BOM hoặc thay đổi safety stock.
+
+#### 14.10.3. Thiết bị
+
+Chronos-2 dự báo utilization/demand; TabPFN-3 chỉ dự báo downtime/failure risk khi có maintenance log và đủ positive event. Quyết định bảo trì vẫn do SOP/CMMS và kỹ sư thiết bị; output AI chỉ là tín hiệu lập kế hoạch.
+
+### 14.11. Protocol train, split và calibration
+
+1. **Đóng băng spec**: intended use, target, prediction time, exclusion, censoring, feature allowlist, metric, subgroup và action/fallback.
+2. **Point-in-time join**: mọi feature có `event_time` và `available_time`; automated leakage test thử chèn “future sentinel” và phải phát hiện/loại được.
+3. **Outer temporal test**: giữ giai đoạn cuối hoàn toàn ngoài train/tuning; group theo patient/encounter. Không dùng random split làm kết quả chính.
+4. **Rolling-origin validation**: tối thiểu 3 cutoffs cho US1/US2 và 5 cutoffs cho US3; có gap tối thiểu bằng vòng đời label để tránh task chưa hoàn tất rò qua biên.
+5. **Calibration slice**: nằm sau train và trước test; isotonic/temperature cho probability, conformalized quantile regression cho interval. Không calibration trên test.
+6. **Synthetic isolation**: generator chỉ fit real-train; synthetic chỉ nằm trong train fold; test/calibration luôn real.
+7. **External validation**: trước pilot nhiều cơ sở, giữ ít nhất một bệnh viện hoàn toàn ngoài train. Single-site result không được mô tả là generalizable.
+8. **Confidence interval**: block bootstrap theo ngày/tuần và cluster theo encounter; báo point estimate + 95% CI, không chỉ một số trung bình.
+9. **Locked test**: model selection dựa trên validation; test chỉ mở sau khi freeze. Mọi lần xem test tiếp theo tạo dataset version mới và được audit.
+
+Ngưỡng readiness ban đầu để lập kế hoạch, không thay power analysis: US2 cần tối thiểu 200 label không censor cho mỗi service–room trọng yếu và bao phủ ≥12 tuần; US1 cần bao phủ ≥6 tháng cùng đủ positive no-show/late-arrival cho từng khoa; US3 hourly cần ≥6 tháng cho pilot và ≥12–24 tháng để đánh giá seasonality năm. Dữ liệu hiện tại 30 ngày chỉ đủ demo pipeline.
+
+### 14.12. Metrics và cổng nghiệm thu từng model
+
+Các ngưỡng dưới đây là **project defaults để bắt đầu thiết kế**, không phải chuẩn pháp lý hay bằng chứng universal. Trước khi mở locked test, bệnh viện phải chốt primary endpoint, minimum meaningful effect, non-inferiority/fairness margin và sample size/power; có thể siết ngưỡng nhưng không được nới sau khi đã xem test.
+
+#### 14.12.1. Component metrics
+
+| Model | Metric chính | Metric calibration/guardrail | Cổng offline khởi tạo |
+| --- | --- | --- | --- |
+| `M-US2-WAIT` | MAE/MedAE theo phút; weighted pinball loss p50/p90; CRPS | Coverage 80/90%, interval width, signed bias, subgroup MAE | WQL và MAE tốt hơn best baseline ≥10%; coverage 90% nằm 87–93%; không subgroup trọng yếu có MAE ratio >1,20 nếu CI đủ tin cậy. |
+| `M-US2-LOAD` | WQL, RMSSE/MASE theo horizon | Bias, coverage, peak recall | MASE <1 và WQL tốt hơn seasonal baseline ≥10% ở horizon vận hành. |
+| `M-US2-RANK` | NDCG@3, pairwise accuracy, expected utility/regret | Exposure/position bias, override | NDCG@3 tăng ≥5% và replay utility tốt hơn baseline với 95% CI không cắt 0. |
+| `OPT-US2` | Total visit duration, p90 wait, completion time/CVaR90 | Hard violation, solver timeout/gap, replan count, load concentration | Hard violation = 0; replay/simulation giảm completion time ≥8%; không tăng p90 subgroup >5%; solver success ≥99,9%. |
+| `M-US1-NOSHOW` | AUPRC; Brier score; log loss | ECE, calibration slope/intercept, subgroup calibration | AUPRC tăng ≥5% tương đối và Brier skill >0; ECE ≤0,03; slope 0,9–1,1. |
+| `M-US1-WAIT` | MAE, WQL p50/p90 | Coverage, bias, subgroup MAE | Tốt hơn baseline ≥10%; coverage trong ±3 điểm % nominal. |
+| `M-US1-RANK` | NDCG@3, expected wait/load utility | No-show/access non-inferiority, slot coverage | NDCG@3 tăng ≥5%; projected wait giảm ≥5%; no-show và access gap không xấu quá margin đã duyệt. |
+| `M-US3-DEMAND` | Weighted quantile loss/CRPS; RMSSE/MASE; WAPE theo horizon | Bias, 80/90% coverage, hierarchy coherence | WQL tốt hơn seasonal naïve ≥10%; MASE <1; absolute bias ≤5%; coverage trong ±5 điểm %; incoherence sau reconcile = 0. |
+| `M-US3-EQUIP` | AUPRC/Brier cho downtime hoặc WQL cho utilization | Calibration, false-alert burden | Vượt capacity/rule baseline và không quá alert budget của đội thiết bị. |
+
+`Accuracy`, AUROC đơn lẻ, acceptance rate hoặc R² đơn lẻ không đủ để promote. Với class hiếm dùng AUPRC; với probability dùng Brier/calibration; với quantile dùng pinball/coverage; với quyết định route phải đo outcome end-to-end và constraint.
+
+#### 14.12.2. End-to-end và online gates
+
+| Giai đoạn | Thời lượng tối thiểu | Điều kiện đi tiếp |
+| --- | --- | --- |
+| Offline replay | ≥3 temporal folds | Vượt component gate; 0 leakage/constraint violation; dataset/model card hoàn tất. |
+| Shadow | 4–8 tuần, không tác động UI | p95 prediction <300 ms/model, end-to-end route <1 s; availability ≥99,9%; coverage/calibration không drift quá tolerance; 0 unsafe candidate. |
+| Silent prospective validation | Đủ sample size đã đăng ký trước | Outcome thực tế và subgroup non-inferior; operator review reason/fallback log; không tuning trên outcome đang bị khóa. |
+| Canary | 5–10% flow/khoa đã duyệt | Hard violation = 0; p90 wait/visit không tăng >5%; error/fallback trong budget; có nút tắt tức thời. |
+| Pilot có đối chứng | stepped-wedge hoặc cluster/time randomized nếu khả thi | Primary endpoint cải thiện với CI theo protocol; no-show/access/fairness không xấu; hội đồng phê duyệt rollout. |
+
+Rollback ngay khi có candidate không hợp lệ, timestamp/feature corruption, hard-constraint violation, p95 latency vượt SLO liên tiếp, subgroup harm vượt margin, calibration alarm đỏ hoặc model version/feature version không khớp. Rollback đưa toàn bộ decision về heuristic đã kiểm thử, không để request thất bại.
+
+### 14.13. Kiến trúc inference và MLOps mục tiêu
+
+```mermaid
+flowchart LR
+    A["Event + operational DB"] --> B["Point-in-time feature builder"]
+    B --> C[("Offline feature store")]
+    B --> D[("Online feature cache")]
+    C --> E["Train + rolling backtest"]
+    E --> F["Calibration + model card"]
+    F --> G["Model registry"]
+    D --> H["Decision service"]
+    G --> H
+    H --> I["Eligibility and policy rules"]
+    I --> J["Predictors"]
+    J --> K["Constrained optimizer"]
+    K --> L["Recommendation API"]
+    L --> M["Human choice or override"]
+    H --> N["Decision audit log"]
+    M --> N
+    N --> O["Drift, quality, outcome monitoring"]
+    O --> P{"Alarm?"}
+    P -- Yes --> Q["Heuristic fallback and rollback"]
+    P -- No --> R["Continue and periodic review"]
+```
+
+Mỗi prediction ghi `decision_id`, `prediction_time`, entity/candidate set, feature view/version/hash, model/checkpoint/calibrator version, raw output, calibrated output/interval, rule/optimizer version, recommendation, action thực tế, override/fallback reason, latency và outcome khi có. Training và serving dùng cùng feature transformation artifact để tránh offline–online skew.
 
 ## 15. Data contract cho US1, US2 và US3
 
@@ -825,6 +1098,8 @@ Mọi mốc dùng ISO 8601 có timezone và clock đồng bộ:
 - sample collected/received/analyzed/validated/released.
 - all-results-ready/follow-up queued/called/completed.
 - prescribed/pharmacy queued/dispensed/checked-out.
+
+Các mốc `sample_collected/received/analyzed/validated/released`, `departed_location/arrived_location` và `all-results-ready` là **contract mục tiêu**; live flow hiện chưa ghi đủ. Cho đến khi có event thật, label tương ứng phải là `unavailable`, không được suy diễn từ timestamp seed đều 5 phút.
 
 Không suy duration từ event thiếu hoặc timestamp server/client lẫn lộn mà không có provenance.
 
@@ -889,6 +1164,57 @@ Tại thời điểm recommend/select/arrive/call cần lưu:
 - Với US3, không dùng giao dịch nhập kho phát sinh sau horizon forecast làm feature.
 - Giữ một giai đoạn hoàn toàn ngoài train để temporal validation; nếu mở rộng nhiều cơ sở thì giữ thêm một bệnh viện ngoài train.
 
+### 15.10. Decision/exposure log bắt buộc
+
+Nhãn “đã chọn” chỉ có ý nghĩa khi biết người dùng đã được thấy những lựa chọn nào. Mỗi lần recommend phải ghi một record bất biến:
+
+| Nhóm trường | Trường tối thiểu |
+| --- | --- |
+| Định danh | `decision_id`, use case, patient/encounter/appointment pseudonymous key, `prediction_time`, site. |
+| Candidate exposure | Toàn bộ `candidate_id`, eligibility result/reason, vị trí hiển thị, capacity snapshot, score cũ nếu có. |
+| Feature lineage | `feature_view_version`, event-time watermark, feature hash, missing/OOD flags. Không ghi PHI thừa vào log. |
+| Model | Model/checkpoint/calibrator version, raw score/distribution, calibrated quantile/probability, uncertainty, latency. |
+| Policy/optimizer | Rule/constraint/graph/solver version, objective weights, optimality gap, timeout, fallback state. |
+| Action | Recommendation, lựa chọn thực tế, timestamp, actor, override/opt-out/fallback reason. |
+| Outcome | Label version, thời điểm nhãn chín, actual wait/service/TAT/visit duration/no-show/count và censoring. |
+| Causal/OPE | Logging-policy probability/propensity khi thực sự có randomization an toàn; không bịa propensity cho policy xác định. |
+
+Không log candidate set đồng nghĩa không thể đánh giá ranking đúng, không thể đo exposure fairness và không thể dùng off-policy evaluation đáng tin cậy.
+
+### 15.11. Label specification
+
+| Label ID | Công thức/source of truth | Censoring/missing | Exclusion chính |
+| --- | --- | --- | --- |
+| `queue_wait_min_v1` | `(started_at hoặc entered_room_at) - queue_joined_at` của cùng queue episode | Chưa start tại cutoff là right-censored; không điền bằng wait trung bình tương lai | Ticket test/duplicate, timestamp đảo, requeue không có episode ID. |
+| `service_duration_min_v1` | `service_performed_at - started_at` hoặc `completed_at - started_at` theo service contract | Censored nếu chưa hoàn tất; tách active work khỏi result TAT | Batch record không có start thật, sửa tay không audit. |
+| `result_tat_min_v1` | `result_released_at - specimen_collected_at/service_performed_at`; provenance theo loại dịch vụ | Nếu live flow chưa có mốc collect/release thì gắn `label_unavailable`, không suy diễn từ seed | Result hủy/recollect phải là episode mới. |
+| `travel_min_v1` | `arrived_next_location_at - departed_previous_location_at` với node graph | Thiếu một đầu mốc là missing, không dùng floor distance làm label | Thời gian có service/đợi xen giữa mà không tách được. |
+| `visit_duration_min_v1` | `checked_out_at - checkin_at` | Right-censored khi encounter chưa đóng; báo abandonment riêng | Multi-day encounter hoặc clock lỗi. |
+| `no_show_v1` | Không check-in trước `scheduled_at + grace_period` và không có cancellation hợp lệ trước cutoff | Pending cho đến khi qua grace/cutoff; late arrival là label riêng | Lịch test, bệnh viện hủy, bác sĩ hủy, reschedule phải tách. |
+| `slot_selected_v1` | Slot người bệnh chọn trong candidate exposure | Chỉ dùng cho UX/ranker phụ, không coi là ground-truth “slot tối ưu” | Không có exposure log hoặc UI default không được ghi. |
+| `encounter_count_v1` | Count encounter hợp lệ theo event-time bucket/site/khoa | Zero là quan sát thật, không đổi thành null | Test/demo trộn real, duplicate encounter. |
+| `service_count_v1` | Count service performed theo service code/version và bucket | Repeated/recollected giữ reason code | Catalog không version hoặc service mapping mơ hồ. |
+| `material_consumption_v1` | Tổng inventory issue/adjustment có reason, lot và unit chuẩn | Missing transaction không được suy thành 0 | Chưa có BOM/unit conversion/version. |
+
+Mỗi label cần owner, SQL/code commit, schema version, timezone, unit, freshness, expected delay, quality test và change log. Thay định nghĩa label tạo version mới; không cập nhật âm thầm bảng cũ.
+
+### 15.12. Feature allowlist theo use case
+
+| Nhóm dữ liệu | US1 | US2 | US3 | Ghi chú |
+| --- | --- | --- | --- | --- |
+| Appointment/capacity/calendar | Cho phép | Cho phép khi liên quan queue/shift | Cho phép | Point-in-time only. |
+| Queue/task/service/room/graph | Tải tổng hợp | Cho phép | Count/capacity tổng hợp | Service code do bác sĩ đã chỉ định; AI không sinh chỉ định. |
+| Staff/shift | Capacity/availability | Eligibility + capacity | Aggregate capacity | Không dùng model để xếp hạng chất lượng cá nhân. |
+| Mobility/accessibility/preference | Chỉ preference lịch | Hard/soft constraint được SOP duyệt | Không | Dùng để giảm gánh nặng, không giảm quyền tiếp cận. |
+| Age/sex/region/language | Audit fairness; feature chỉ khi có lý do được phê duyệt | Audit fairness; feature hạn chế | Aggregate demand nếu hợp pháp/cần thiết | Kho audit tách và hạn chế quyền. |
+| Vitals, symptoms, diagnosis, result text, prescription | **Cấm mặc định** | **Cấm mặc định** | **Cấm mặc định** | Mở phạm vi mới nếu muốn AI lâm sàng. |
+| Tên, điện thoại, địa chỉ chi tiết, raw patient ID | Cấm | Cấm | Cấm | Chỉ pseudonymous key trong ML. |
+| `is_synthetic`/source/quality flags | Bắt buộc | Bắt buộc | Bắt buộc | Không để synthetic lọt vào test/monitor production. |
+
+### 15.13. Dataset/model manifest cho mỗi lần train
+
+Manifest phải có: dataset ID/hash, source site và period; schema/event/feature/label version; inclusion/exclusion; row/patient/encounter count; missingness; subgroup distribution; synthetic ratio/generator manifest; split boundaries; leakage-test result; code/environment lock; base model/checkpoint/license; hyperparameter/prompt hash nếu có; calibration method; metric và confidence interval; approver. Model artifact không có manifest hoặc license không rõ không được đưa vào registry production.
+
 ## 16. Quản trị, bảo mật và AI safety
 
 Tại thời điểm tài liệu này được rà soát (18/07/2026), Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15 và Nghị định 356/2025/NĐ-CP đã có hiệu lực từ 01/01/2026; Nghị định 356 thay thế khung Nghị định 13/2023 trước đó. Thông tin về tình trạng sức khỏe thuộc dữ liệu cá nhân nhạy cảm. Đây là mốc pháp lý phải đánh giá lại cùng chuyên gia pháp chế khi chuyển từ demo sang pilot, không phải tuyên bố tuân thủ của repo.
@@ -912,7 +1238,50 @@ WHO nhấn mạnh quyền tự chủ, an toàn, minh bạch, trách nhiệm, cô
 
 Hồ sơ bệnh án điện tử cần tham chiếu Thông tư 13/2025/TT-BYT về đầy đủ nội dung, xác nhận điện tử, bảo mật, sao lưu/khôi phục và lộ trình triển khai. Đơn thuốc điện tử hiện còn là text JSON đơn giản trong MVP; nếu kết nối thật phải đánh giá Thông tư 26/2025/TT-BYT và hệ thống đơn thuốc quốc gia. Các yêu cầu đó đang ngoài phạm vi implementation hiện tại.
 
-## 17. Khoảng trống và ưu tiên sửa
+### 16.1. Ranh giới LLM/RAG
+
+Ba use case US1–US3 **không dùng RAG/LLM ở đường quyết định online**. Không dùng LLM để xác định priority, chuyên khoa, eligibility, preparation, dependency, ETA, phòng hoặc hướng dẫn lâm sàng. Lý do gợi ý được tạo bằng reason code từ dữ liệu có cấu trúc và template đã phê duyệt.
+
+Nếu sau này thêm trợ lý hỏi đáp SOP/catalog/map, phải mở use case thứ tư với corpus version hóa, effective date, ACL và validation riêng: retrieval Recall@k/NDCG/MRR; citation precision/completeness; unsupported-claim/contradiction/stale-document rate; prompt-injection, source poisoning và PHI/ACL leakage. Unsupported critical instruction và unauthorized retrieval phải bằng 0. LLM-as-judge chỉ là metric phụ sau khi được đối chiếu chuyên gia.
+
+### 16.2. Safety case và hazard register
+
+Trước shadow phải có hazard log tối thiểu cho: trì hoãn người bệnh ưu tiên; room/service không tương thích; bỏ dependency/preparation; route không tiếp cận được; queue/staff/equipment overload; stockout; stale/incorrect timestamp; automation bias; privacy/ACL failure; model/vendor outage. Mỗi hazard ghi severity, likelihood, detectability, preventive control, monitoring, owner và rollback.
+
+Hard rule nằm ngoài model và luôn thắng output model. Một output vi phạm hard rule phải bị reject trước API response, phát incident và chuyển sang heuristic; không “cảnh báo rồi vẫn cho đi tiếp”. Vì đây là AI vận hành chứ không phải chẩn đoán/điều trị, không mặc định gọi hệ thống là SaMD, nhưng trước pilot vẫn phải có memo phân loại pháp lý dựa trên intended use tại Việt Nam. Nếu mở sang triage, chẩn đoán, chỉ định hoặc kê đơn, phải tạo hồ sơ validation lâm sàng hoàn toàn mới.
+
+### 16.3. Model card, system card và phê duyệt
+
+Mỗi model card ghi model/version/hash, base model/license, intended/prohibited use, owner/approver, source/split dữ liệu, synthetic ratio, feature/label/horizon, metric + 95% CI, subgroup/site/time validation, calibration, known failure/OOD, latency/compute, privacy/security review, fallback, monitor, expiry và change log.
+
+US2 là một **hệ thống** gồm nhiều predictor + rules + optimizer + UI, nên ngoài model card phải có system card và end-to-end validation report. Approval tối thiểu: product/operations owner, data/ML owner, security/privacy, clinical safety representative và pháp chế khi chuyển sang dữ liệu thật.
+
+### 16.4. Human-factors và automation bias
+
+Simulated-use test phải có bệnh nhân lớn tuổi, người cần hỗ trợ di chuyển, người ít kỹ năng số, lễ tân/điều dưỡng/kỹ thuật viên/bác sĩ. Kịch bản gồm model đúng, model sai nhưng có vẻ hợp lý, ETA uncertainty rộng, stale queue, timeout/fallback, override và route không khả dụng.
+
+Metric: critical-task completion; wrong-room/dependency error; time-on-task; hiểu đúng p50/p90; override success/time; tỷ lệ chấp nhận đúng và từ chối sai; automation-bias rate; alert burden. Gate: 0 critical use error do UI/giải thích; override và fallback luôn thực hiện được; human+AI ít nhất non-inferior workflow heuristic trên safety endpoint. SUS/NASA-TLX chỉ là metric UX phụ.
+
+### 16.5. Drift, monitoring và retraining
+
+| Lớp | Metric/cảnh báo | Nhịp |
+| --- | --- | --- |
+| Contract | schema/version, volume, missing/late/duplicate, timestamp order, freshness, unknown category, synthetic contamination | Mỗi batch và hằng ngày |
+| Input/OOD | PSI/JSD/KS/Wasserstein theo feature, khoa, ca, site; OOD/abstention rate | Hằng tuần; real-time cho hard range |
+| Performance | MAE/WQL/coverage/bias; AUPRC/Brier/calibration; WAPE/MASE; benefit-vs-baseline | Khi label chín, tối thiểu hằng tháng |
+| Fairness | Error, coverage, access, wait/walking burden và benefit-vs-baseline theo subgroup/intersection đủ mẫu | Hằng tháng/quý |
+| Vận hành | p50/p95/p99 latency, availability, timeout, fallback, solver gap, replan/override | Real-time và hằng ngày |
+| Safety/privacy | constraint/ACL violation, wrong room, near-miss, urgent delay, PHI leakage, complaint | Real-time |
+
+Không dùng một ngưỡng PSI phổ quát để tự động retrain. Control limit phải học từ baseline và practical effect size. Không continuous online learning. Retraining tạo immutable version mới, chạy lại temporal validation, calibration, fairness, safety và approval; thay UI/output yêu cầu human-factors review lại.
+
+### 16.6. Stop rule và rollback drill
+
+Rollback ngay khi có bất kỳ hard-rule/ACL violation; feature schema không tương thích; không xác định được prediction-time snapshot; safety/subgroup harm vượt margin; calibration/latency vượt release limit trong cửa sổ liên tiếp; hoặc model service lỗi mà fallback không hoạt động. Mỗi quý chạy rollback drill: vô hiệu model, chuyển heuristic, xác minh audit log và khôi phục bản model trước. Rollback phải hoàn thành mà không làm gián đoạn queue transaction.
+
+## 17. Khoảng trống và kế hoạch xử lý
+
+Các mục dưới đây là khoảng trống của implementation đã được phát hiện khi rà repository. Bản 2.0 **xử lý đầy đủ ở cấp thiết kế, contract và tiêu chí nghiệm thu**; những mục cần code/database/UI vẫn mang trạng thái `CHƯA TRIỂN KHAI` cho đến khi có commit và test tương ứng. Không đổi nhãn thành “Đã có” chỉ vì tài liệu đã mô tả cách sửa.
 
 ### 17.1. P0 — cần trước khi demo được xem là nhất quán
 
@@ -959,6 +1328,65 @@ Hồ sơ bệnh án điện tử cần tham chiếu Thông tư 13/2025/TT-BYT v�
 9. Bổ sung SSE reconnect/replay hoặc chấp nhận polling có deduplication; tránh mỗi tab tạo một vòng query SQLite không giới hạn.
 10. Thay `CareTask.kind = lab` dùng chung cho cả X-quang, siêu âm, ECG bằng taxonomy loại dịch vụ rõ mà vẫn giữ migration tương thích.
 
+### 17.5. Remediation P0 — nhất quán demo
+
+| ID | Owner gợi ý | Biện pháp đã chốt trong thiết kế | Acceptance criteria trước khi đổi trạng thái |
+| --- | --- | --- | --- |
+| P0-1 | Backend + Doctor UI | Tách consultation outcome `NO_ANCILLARY_REQUIRED`; cho phép kết luận/kê đơn ở phase ban đầu và đi thẳng pharmacy/checkout theo state machine. | E2E ca không chỉ định: không tạo follow-up blocked; lưu clinical record/prescription; pharmacy và checkout hợp lệ; ca có chỉ định vẫn bị khóa đến đủ result. |
+| P0-2 | Backend | Eligibility service ánh xạ specialty→consultation room theo catalog/version/shift; bỏ fallback cứng `CL-201`. | Property test mọi specialty có ≥1 room hợp lệ hoặc trả lỗi nghiệp vụ rõ; 0 assignment sai specialty; audit mapping version. |
+| P0-3 | Frontend + API | API trả candidate doctor đã lọc; UI chỉ hiển thị candidate hợp lệ và reason nếu không có. Server tái kiểm tra, không tin UI. | UI/API contract test; request doctor sai specialty trả 409/422; 0 bypass bằng gọi API trực tiếp. |
+| P0-4 | Ops UI + Backend | Thêm `confirm_arrival` cho queue group đang `queued`, actor/room/shift scoped; idempotent. | Transition test queued→arrived; double click không cấp số mới; actor sai room/shift bị 403; event duy nhất. |
+| P0-5 | Frontend + Catalog | Dynamic form từ `result_schema_json`; validate type/range/unit/required; abnormal flag theo reference/rule version nhưng cho reviewer override có lý do. | Schema tests cho mọi service; invalid result không lưu; audit raw value/unit/reference/override; bỏ hard-code “bình thường”. |
+| P0-6 | Doctor UI | `followup_date` là input ISO date có timezone/business rule; phân biệt review cùng encounter và appointment ngày khác. | Không hard-code; ngày quá khứ/không hợp lệ bị chặn; timezone test; lịch mới có liên kết nguồn. |
+| P0-7 | Data + Backend | Một event taxonomy registry/version dùng chung live/synthetic; seed/manifest lấy cùng `dataset_version` từ một source. Migration alias cho vocabulary cũ. | Contract test mọi event thuộc registry; seed/manifest version bằng nhau; unknown event fail CI; migration không mất lineage. |
+| P0-8 | Frontend | Đổi nhãn thành “15 tệp CSV + 1 manifest JSON”; manifest không được gọi là dataset CSV thứ 16. | Snapshot/UI test đúng số file; ZIP inventory test 15 `.csv` + 1 `.json`. |
+
+### 17.6. Remediation P1 — chất lượng nghiệp vụ
+
+| ID | Owner gợi ý | Biện pháp đã chốt trong thiết kế | Acceptance criteria |
+| --- | --- | --- | --- |
+| P1-1 | Product + Security | Walk-in nhận QR/link chứa opaque one-time journey token, TTL và scope encounter; không encode patient ID/PHI. Có quy trình cấp lại/thu hồi. | Token hết hạn/replay/đoán brute-force bị chặn; QR không lộ identifier; audit issue/revoke; accessibility fallback tại quầy. |
+| P1-2 | Clinical Ops + Backend | Triage/sinh hiệu live trước điều phối; priority là policy/SOP xác định do người có quyền xác nhận. AI không tự triage. | Required fields/unit/range; audit actor/time; priority reason bắt buộc; urgent path test; model US1–US3 không sửa priority. |
+| P1-3 | IAM + Ops | Tách lễ tân/điều dưỡng/kỹ thuật viên/bác sĩ đọc kết quả/dược sĩ; phân công service point theo room+shift. | RBAC matrix + negative tests; người ngoài room/shift không gọi/trả kết quả/phát thuốc; break-glass có audit. |
+| P1-4 | Demo engine | Scheduler nền chỉ trong synthetic/demo environment, dùng `result_turnaround_min` + seeded jitter; nhập tay có optimistic lock và hủy job idempotent. | Production flag vô hiệu; restart không trả trùng; manual result thắng theo policy; clock/test deterministic. |
+| P1-5 | Patient UI | Hiển thị `x/y`, expected return p50/p90, last-updated và uncertainty/fallback; không dùng ETA stale. | Progress khớp task state; stale badge; accessibility test; ETA lỗi vẫn hiển thị quy trình chứ không chặn ca. |
+| P1-6 | Frontend + Facilities | Floor plan SVG hoặc graph node–edge version hóa, accessible node, elevator/stairs, closure; highlight current/next route. | Mọi room active nối graph; shortest-path/accessible-path test; closure replan; text direction fallback. |
+| P1-7 | Clinical data | Diagnosis/prescription schema có code/text/version, dose/route/frequency/duration/instruction và electronic confirmation boundary; không tự code bằng LLM. | Validation/unit test; required field; version/audit; export round-trip; vẫn ghi rõ chưa phải ePrescription production. |
+| P1-8 | Appointment domain | State machine `booked/rescheduled/cancelled/no_show/late_arrival/checked_in`; reason/actor/effective time; grace period version hóa. | Transition matrix test, idempotency, late/no-show label test, reschedule giữ lineage, không double capacity. |
+
+### 17.7. Remediation P2 — pilot và AI
+
+| ID | Owner gợi ý | Biện pháp đã chốt trong bản 2.0 | Acceptance criteria |
+| --- | --- | --- | --- |
+| P2-1 | Data governance | Data dictionary cho từng field: owner, type, enum, unit, timezone, nullability, event/available time, sensitivity, retention và schema version. | 100% feature/label trọng yếu có dictionary; CI schema validation; breaking change tạo major version. |
+| P2-2 | Data/ML + Ops | US2 ghi decision/exposure log, queue snapshot, graph, shift/equipment và candidate state tại prediction time theo §15.6/§15.10. | Point-in-time replay tái tạo cùng feature; queue episode đầy đủ; freshness SLO; leakage test đạt; không snapshot thì fallback. |
+| P2-3 | Product + Scheduling | US1 thu preference window tùy chọn, capacity thật và lifecycle hủy/no-show/late; log toàn candidate exposure. | Không slot ngoài preference/capacity; no-show label version; opt-out; access/subgroup audit; capacity reconciliation. |
+| P2-4 | Supply/Facilities | US3 có service–material BOM version, inventory transaction theo lot/unit/expiry, equipment registry, downtime/maintenance/calibration và supplier lead time. | 100% service pilot có BOM/unit; stock ledger cân; downtime episode valid; chỉ khi đạt mới bật material/equipment forecast. |
+| P2-5 | Privacy + Data | Export allowlist/pseudonymization, per-query `synthetic_only`, purpose/role, kênh mã hóa, expiry; direct identifiers tách khỏi ML. | 0 name/phone/direct ID trong ML export; canary real row không lọt synthetic ZIP; privacy test/approval và immutable audit. |
+| P2-6 | Data/ML | Dashboard data quality + baseline + model gates theo đúng thứ tự US2→US1→US3; model/system card và validation protocol khóa trước test. | Freshness/completeness/leakage/drift/calibration/subgroup/SLO hiển thị; alert owner; promote bị chặn khi gate fail. |
+| P2-7 | Architecture | Đặt trigger đo được trước khi scale: concurrent users, write TPS, DB p95 lock, SSE connections, queue latency, data volume/recovery objective. | Load test vượt trigger mới tách service/PostgreSQL/message broker; migration/rollback plan và parity test. Không rewrite chỉ vì dự đoán. |
+
+P2 bổ sung bắt buộc cho AI: statistical analysis plan; temporal locked test; subgroup audit store tách feature store; synthetic fidelity/privacy report; shadow + human-factors + pilot prospective; external validation trước tuyên bố multi-site; drift/stop/rollback drill. Các nội dung này được đặc tả tại §9, §14–§16 và §18.1.
+
+### 17.8. Remediation rủi ro trước dữ liệu thật
+
+| ID | Owner gợi ý | Biện pháp | Acceptance criteria trước real data |
+| --- | --- | --- | --- |
+| R-1 | DevOps + Security | Profile production không import seed/demo account; xóa/disable `demo123`; password parser fail-closed. | Production boot test không demo data/account; malformed hash trả 401 không 500; secret scan đạt. |
+| R-2 | Data + Security | Enforce row-level `is_synthetic`/source filter trong repository layer, không dựa manifest; test canary real row. | Canary không xuất hiện ở bất kỳ CSV/event endpoint/log nào; query review coverage 100%. |
+| R-3 | Security/IAM | CSRF, rate-limit, login audit, MFA/SSO nếu có, RBAC khoa–phòng–shift, secret rotation, secure cookie/session. | Threat model + pentest; negative authorization suite; rotation/expiry test; audit immutable và alert brute force. |
+| R-4 | Backend/DB | Queue ticket cấp trong transaction/sequence; unique `(queue, business_day, number)`; idempotency key và retry. | Concurrency stress không duplicate/lost ticket; retry trả cùng result; deadlock/timeout trong SLO. |
+| R-5 | Platform/Data | UTC storage + timezone display, NTP/clock monitor, business-day policy, hot-index và retention/partition plan. | Timestamp contract test DST/timezone; clock-skew alert; query p95 đạt SLO ở target volume. |
+| R-6 | Backend/DB | State transition service trung tâm + DB constraint/enum; dependency DAG validation; mutation và event atomic. | Exhaustive/property tests 100%; cycle insert bị chặn; không state mutation thiếu event. |
+| R-7 | IAM/Ops | Role split và room/shift assignment như P1-3; least privilege + break-glass. | RBAC matrix ký duyệt; 0 cross-room/shift operation trong negative suite; quarterly access review. |
+| R-8 | Privacy/Observability | Structured logging redaction, PHI allowlist, exception sanitizer, encrypted analytics, DLP scan và access audit. | Synthetic canary identifiers bị DLP bắt; 0 direct identifier trong sample log/export/error; incident workflow diễn tập. |
+| R-9 | Frontend/Platform | SSE dùng event ID, reconnect/backoff/replay window và client dedupe; hoặc polling có ETag/cursor/rate limit. | Disconnect/reconnect không mất/nhân đôi state; tab-count/load test; server resource cap và fallback polling. |
+| R-10 | Domain/Data | Taxonomy `consultation/laboratory/imaging/functional_test/pharmacy/...`, service subtype/catalog version; migration map từ `lab`. | Migration round-trip; mọi service có type hợp lệ; UI/queue/export không vỡ; model feature dùng taxonomy version. |
+
+### 17.9. Definition of Done cho từng remediation
+
+Một mục chỉ chuyển sang `ĐÃ TRIỂN KHAI` khi có đồng thời: code/migration; automated positive + negative + concurrency/security test phù hợp; audit/event/data-contract update; user-facing acceptance test; monitoring/rollback; và liên kết commit/release trong bảng này. Bản tài liệu hiện tại hoàn tất **thiết kế**, không giả lập bằng chứng implementation.
+
 ## 18. Kiểm thử hiện có và tiêu chí chấp nhận
 
 Repository hiện có 10 backend tests, bao phủ:
@@ -987,6 +1415,39 @@ Kết quả kiểm chứng ngày 18/07/2026:
 
 Frontend chưa có test component/E2E được lưu trong repo. Browser manual verification đã được thực hiện trong quá trình phát triển, nhưng chưa thành test có thể chạy lại tự động.
 
+### 18.1. Kiểm thử AI cần bổ sung
+
+Mười backend test hiện có là bằng chứng cho software flow, **không phải** bằng chứng model performance, calibration, fairness hoặc safety. Trước khi có model thật cần thêm:
+
+| Suite | Nội dung | Hard gate |
+| --- | --- | --- |
+| Data contract | Schema/unit/timezone/event order, point-in-time join, label SQL, train/test isolation, future-sentinel leakage | 0 critical error/leakage. |
+| Synthetic | Constraint, fidelity, rare coverage, TSTR, exact/near duplicate, membership/attribute inference | Đạt toàn bộ §9.8; synthetic không vào test. |
+| Component model | Temporal backtest, baseline/challenger, calibration, OOD/risk–coverage, subgroup, latency/cost | Đạt §14.12 với 95% CI. |
+| Rule/optimizer | Exhaustive/property test candidate eligibility, dependency, preparation, accessibility, capacity, route stability | 0 hard-constraint violation. Với 0 lỗi trong `n`, vẫn báo upper 95% bound xấp xỉ `3/n`. |
+| End-to-end replay | Predictors + solver + policy + UI trên lịch sử và simulator chưa thấy | Primary outcome tốt hơn baseline, không spillover/subgroup harm quá margin. |
+| Prospective shadow | Live feature/prediction, không hiển thị/tác động | 4–8 tuần; 0 unsafe output; SLO, coverage, drift đạt. |
+| Human factors | Appropriate reliance, model sai có chủ đích, uncertainty, override/fallback | 0 critical use error do thiết kế; override/fallback thành công. |
+| Pilot | Protocol/endpoint/margin/stop rule đăng ký trước; stepped-wedge/cluster/time control nếu khả thi | Superiority hoặc non-inferiority theo SAP; safety/fairness gate đạt. |
+| Resilience/security | Model/feature store/LLM vendor outage, stale cache, rollback, prompt injection nếu có RAG, ACL/PHI leakage | Fallback không gián đoạn queue; 0 ACL/PHI/hard-rule violation. |
+
+### 18.2. Fairness/non-inferiority
+
+Audit tối thiểu theo tuổi, giới nếu hợp pháp/phù hợp, khu vực/khoảng cách, mobility/accessibility, ngôn ngữ/mức tiếp cận số, appointment/walk-in, kênh đặt, priority, khoa/ca/site và intersection khi đủ mẫu. Báo MAE/bias/coverage, wait/visit/walking burden, slot access, no-show/override/completion và **benefit so với cùng baseline**.
+
+Không subgroup nào được xấu hơn heuristic quá margin `Δfair` khóa trước test. Báo absolute gap, ratio và 95% CI; “không có ý nghĩa thống kê” không đủ để kết luận công bằng. Nhóm ít mẫu dùng hierarchical shrinkage/period dài hơn và gắn `insufficient_evidence`, không che bằng average toàn hệ thống.
+
+### 18.3. Release artifacts bắt buộc
+
+- Validation protocol + statistical analysis plan và locked primary endpoint.
+- Dataset card, label/feature spec, leakage report và synthetic report.
+- Model card cho từng predictor; system card cho pipeline/optimizer/UI.
+- Temporal/external/subgroup/calibration/human-factors report.
+- Threat/privacy/regulatory-classification memo và hazard log.
+- Monitoring dashboard, on-call owner, stop rule, signed approval, rollback drill và immutable artifacts.
+
+Thiếu một artifact bắt buộc thì release gate fail, kể cả metric trung bình rất tốt.
+
 ## 19. Các quyết định cần xác nhận cho giai đoạn tiếp theo
 
 Các câu hỏi này không cản trở tài liệu hiện tại, nhưng sẽ thay đổi thiết kế tiếp theo:
@@ -997,10 +1458,18 @@ Các câu hỏi này không cản trở tài liệu hiện tại, nhưng sẽ th
 4. Thanh toán cận lâm sàng diễn ra trước từng dịch vụ, gom một lần, hay quyết toán cuối ca?
 5. Kết quả phải qua các vai trò nào: kỹ thuật viên nhập, bác sĩ chuyên khoa xác nhận, rồi mới “ready”?
 6. Nếu vắng lần hai, người bệnh được tự chọn vào lại ngay hay phải nhân viên mở lại?
+7. Bệnh viện chấp nhận cloud model trên dữ liệu **không PHI** hay yêu cầu toàn bộ model/generator on-prem? Ai chịu trách nhiệm kiểm tra license và data residency?
+8. Primary endpoint và minimum meaningful effect cho US2/US1/US3 là gì; `Δfair`, no-show/access non-inferiority margin và stop rule do ai phê duyệt?
+9. Route optimizer có được giữ reservation TTL/projected load để tránh dồn hàng hay chỉ hiển thị gợi ý không giữ chỗ?
+10. Có thể thu thập bao nhiêu tháng dữ liệu thật và có site external holdout không? Nếu chưa đủ, dự án có chấp nhận giữ model ở research/shadow không?
+11. Tỷ trọng giữa p90 completion, quãng đường, continuity và load balancing trong objective được SOP phê duyệt thế nào?
+12. Quy trình model/system card, privacy impact, legal classification, human-factors, release approval, on-call và rollback thuộc owner nào?
 
-Phạm vi AI đã chốt: single-site, synthetic-only cho demo; ưu tiên **US2 → US1 → US3**; không triển khai clinical decision support.
+Phạm vi AI đã chốt: single-site, synthetic-only cho demo; ưu tiên **US2 → US1 → US3**; không triển khai clinical decision support. TabPFN-3, Chronos-2, TFT/CatBoost challenger, TabDiff/REaLTabFormer/TimeDP và GPT-5.6 cho synthetic text là **candidate kiến trúc**, chưa phải model đã mua license, huấn luyện hoặc nghiệm thu.
 
 ## 20. Nguồn tham khảo
+
+### 20.1. Nghiệp vụ, pháp lý và quản trị y tế
 
 - [Bộ Y tế — giải thích Quyết định 1313/QĐ-BYT và bốn bước khám ngoại trú](https://moh.gov.vn/bo-truong-tra-loi-cu-tri-va-dai-bieu-quoc-hoi/-/asset_publisher/ukP8Pc2PcXiG/content/ve-kham-chua-benh-vien-phi-y-uc?inheritRedirect=false)
 - [Quyết định 1313/QĐ-BYT — bản PDF quy trình khám tại Khoa Khám bệnh](https://bvyhoccotruyenhatinh.vn/images/vanban/QD1313BYT%20%281%29.pdf)
@@ -1014,7 +1483,41 @@ Phạm vi AI đã chốt: single-site, synthetic-only cho demo; ưu tiên **US2 
 - [WHO — Ethics and governance of artificial intelligence for health](https://www.who.int/publications/i/item/9789240029200)
 - [WHO — Regulatory considerations on AI for health](https://www.who.int/news/item/19-10-2023-who-outlines-considerations-for-regulation-of-artificial-intelligence-for-health)
 
-Các nguồn pháp lý dùng để định hướng nghiệp vụ và nhận diện khoảng trống, không phải xác nhận rằng MVP hiện tuân thủ các quy định đó.
+### 20.2. Model dự báo, xếp hạng và tối ưu
+
+- [TabPFN-3 — technical report (2026)](https://arxiv.org/abs/2605.13986)
+- [TabPFN-3 — model card, intended use, giới hạn và license](https://huggingface.co/Prior-Labs/tabpfn_3)
+- [TabPFN v2 — Nature: accurate predictions on small tabular data](https://www.nature.com/articles/s41586-024-08328-6)
+- [Chronos-2 — Amazon Science: multivariate, covariate-informed probabilistic forecasting](https://www.amazon.science/blog/introducing-chronos-2-from-univariate-to-universal-forecasting)
+- [Chronos-2 — technical report](https://arxiv.org/abs/2510.15821)
+- [Temporal Fusion Transformers — interpretable multi-horizon forecasting](https://research.google/pubs/temporal-fusion-transformers-for-interpretable-multi-horizon-time-series-forecasting/)
+- [Moirai 2.0 — on-prem time-series foundation model challenger](https://arxiv.org/abs/2511.11698)
+- [Google OR-Tools — CP-SAT](https://developers.google.com/optimization/cp/cp_solver)
+- [Google OR-Tools — routing](https://developers.google.com/optimization/routing)
+- [Conformalized Quantile Regression — NeurIPS](https://proceedings.neurips.cc/paper_files/paper/2019/hash/5103c3584b063c431bd1268e9b5e76fb-Abstract.html)
+
+### 20.3. Sinh và đánh giá dữ liệu tổng hợp
+
+- [TabDiff — ICLR 2025: mixed-type diffusion for tabular generation](https://proceedings.iclr.cc/paper_files/paper/2025/hash/5c882988ce5fac487974ee4f415b96a9-Abstract-Conference.html)
+- [REaLTabFormer — relational and tabular data generation](https://arxiv.org/abs/2302.02041)
+- [TimeDP — diffusion model cho synthetic time series](https://arxiv.org/abs/2501.05403)
+- [NIST Synthetic Data Test Drive — utility/privacy evaluation](https://pages.nist.gov/HLG-MOS_Synthetic_Data_Test_Drive/)
+- [NIST SP 800-226 — evaluating differential privacy guarantees](https://www.nist.gov/publications/guidelines-evaluating-differential-privacy-guarantees)
+- [KDD 2025 — Synthetic Tabular Data: Methods, Attacks and Defenses](https://arxiv.org/abs/2506.06108)
+- [Membership Inference Attacks against Machine Learning Models](https://www.ieee-security.org/TC/SP2017/papers/313.pdf)
+- [OpenAI — GPT-5.6 Sol model card](https://developers.openai.com/api/docs/models/gpt-5.6-sol)
+- [OpenAI — GPT-5.6 Terra model card](https://developers.openai.com/api/docs/models/gpt-5.6-terra)
+
+### 20.4. Validation, reporting và quản trị rủi ro AI
+
+- [IMDRF N88 — Good Machine Learning Practice, bản cuối 2025](https://www.imdrf.org/sites/default/files/2025-01/IMDRF_AIML%20WG_GMLP_N88%20Final_0.pdf)
+- [TRIPOD+AI — BMJ 2024](https://www.bmj.com/content/385/bmj-2023-078378)
+- [DECIDE-AI — early-stage clinical evaluation of AI decision support](https://www.nature.com/articles/s41591-022-01772-9)
+- [FDA — Good Machine Learning Practice guiding principles](https://www.fda.gov/medical-devices/software-medical-device-samd/good-machine-learning-practice-medical-device-development-guiding-principles)
+- [FDA/MHRA — transparency for machine-learning-enabled medical devices](https://www.fda.gov/medical-devices/software-medical-device-samd/transparency-machine-learning-enabled-medical-devices-guiding-principles)
+- [NIST AI Risk Management Framework 1.0](https://www.nist.gov/publications/artificial-intelligence-risk-management-framework-ai-rmf-10)
+
+Các nguồn pháp lý dùng để định hướng nghiệp vụ và nhận diện khoảng trống, không phải xác nhận MVP hiện tuân thủ. Paper/model card chỉ hỗ trợ lựa chọn candidate; benchmark công bố không thay thế temporal/external validation trên dữ liệu của bệnh viện.
 
 ## 21. Bản đồ từ yêu cầu sang code
 
@@ -1034,3 +1537,18 @@ Các nguồn pháp lý dùng để định hướng nghiệp vụ và nhận di�
 | Event/export | `event()`, `transition()`, `export_events()`, `export_datasets()` |
 | Synthetic data | `backend/mock_data.py` |
 | Invariant tests | `backend/tests/test_flow.py`, `test_service_groups.py`, `test_mock_data.py` |
+
+### 21.1. Module mục tiêu chưa tồn tại trong repository
+
+| Module đề xuất | Trách nhiệm | Trạng thái |
+| --- | --- | --- |
+| `data_contracts/` | Schema/event/feature/label registry, dictionary, compatibility và quality tests | Kiến trúc đích |
+| `ai/features/` | Point-in-time feature views và offline–online parity | Kiến trúc đích |
+| `ai/training/` | Temporal backtest, candidate benchmark, calibration, synthetic isolation | Kiến trúc đích |
+| `ai/models/` | Wrapper TabPFN/Chronos/TFT/CatBoost, artifact/license metadata | Kiến trúc đích |
+| `ai/optimizer/` | Eligibility, objective, CP-SAT/routing, congestion/replan và heuristic fallback | Kiến trúc đích |
+| `ai/serving/` | Decision API, online cache, OOD/abstention, decision/exposure audit | Kiến trúc đích |
+| `ai/monitoring/` | Data/performance/calibration/fairness/SLO/safety drift và rollback | Kiến trúc đích |
+| `synthetic/` | Simulator, TabDiff/REaLTabFormer/TimeDP, LLM text sandbox, privacy/utility report | Kiến trúc đích |
+
+Tên module là gợi ý cấu trúc, không phải bằng chứng file đã tồn tại. Khi triển khai có thể điều chỉnh theo repository nhưng phải giữ ranh giới trách nhiệm và test contract tương đương.

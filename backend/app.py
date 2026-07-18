@@ -7,8 +7,10 @@ import hashlib
 import hmac
 import io
 import json
+import math
 import os
 import sqlite3
+import uuid
 import zipfile
 from collections.abc import Callable
 from contextlib import contextmanager
@@ -23,12 +25,14 @@ from pydantic import BaseModel, Field
 from starlette.middleware.sessions import SessionMiddleware
 
 from mock_data import seed_mock_data
+from ai.us2 import get_route_recommender
 
 
 ROOT = Path(__file__).resolve().parent
 DB_PATH = Path(os.getenv("SMART_HOSPITAL_DB", ROOT / "data" / "hospital.db"))
 DEMO_PASSWORD = "demo123"
 ENVIRONMENT = os.getenv("SMART_HOSPITAL_ENV", "development")
+MOBILITY_TRAVEL_MULTIPLIERS = {"none": 1.0, "walking_aid": 1.35, "wheelchair": 1.6}
 SESSION_SECRET = os.getenv("SESSION_SECRET")
 if ENVIRONMENT == "production" and not SESSION_SECRET:
     raise RuntimeError("SESSION_SECRET is required in production")
@@ -192,6 +196,23 @@ CREATE TABLE IF NOT EXISTS events (
 );
 CREATE INDEX IF NOT EXISTS idx_events_encounter ON events(encounter_id, timestamp);
 CREATE INDEX IF NOT EXISTS idx_tasks_encounter ON care_tasks(encounter_id, status);
+CREATE TABLE IF NOT EXISTS us2_route_decisions (
+  decision_id TEXT PRIMARY KEY,
+  encounter_id INTEGER NOT NULL REFERENCES encounters(id),
+  prediction_time TEXT NOT NULL,
+  feature_hash TEXT NOT NULL,
+  feature_version TEXT NOT NULL,
+  model_version TEXT NOT NULL,
+  recommendation_source TEXT NOT NULL,
+  candidate_set_json TEXT NOT NULL,
+  recommendation_json TEXT NOT NULL,
+  fallback_reason TEXT,
+  action_room_id INTEGER REFERENCES rooms(id),
+  action_at TEXT,
+  override_reason TEXT,
+  outcome_json TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_us2_decisions_encounter ON us2_route_decisions(encounter_id, prediction_time);
 """
 
 
@@ -293,6 +314,7 @@ def init_db() -> None:
             ("queue_number", "INTEGER"),
             ("called_at", "TEXT"),
             ("performed_at", "TEXT"),
+            ("queue_episode_id", "TEXT"),
         ):
             if column not in task_columns:
                 conn.execute(f"ALTER TABLE care_tasks ADD COLUMN {column} {definition}")
@@ -441,11 +463,12 @@ def join_queue(conn: sqlite3.Connection, task: sqlite3.Row, actor_id: int) -> di
         (task["room_id"], timestamp),
     ).fetchone()[0]
     grouped_ids = [item["id"] for item in task_group(conn, task, ("queued",))]
+    queue_episode_id = uuid.uuid4().hex
 
     def join_group() -> None:
         conn.execute(
-            f"UPDATE care_tasks SET status = 'arrived', arrived_at = ?, queue_number = ? WHERE id IN ({','.join('?' for _ in grouped_ids)})",
-            (timestamp, queue_number, *grouped_ids),
+            f"UPDATE care_tasks SET status = 'arrived', arrived_at = ?, queue_number = ?, queue_episode_id = ? WHERE id IN ({','.join('?' for _ in grouped_ids)})",
+            (timestamp, queue_number, queue_episode_id, *grouped_ids),
         )
         conn.execute(
             "UPDATE encounters SET selected_room_id = ? WHERE id = ? AND selected_room_id IS NULL",
@@ -455,13 +478,13 @@ def join_queue(conn: sqlite3.Connection, task: sqlite3.Row, actor_id: int) -> di
     transition(
         conn, "queue_joined", mutate=join_group, actor_id=actor_id,
         encounter_id=task["encounter_id"], task_id=task["id"], room_id=task["room_id"],
-        department=task["department"], metadata={"queue_number": queue_number, "grouped_task_ids": grouped_ids},
+        department=task["department"], metadata={"queue_number": queue_number, "queue_episode_id": queue_episode_id, "grouped_task_ids": grouped_ids},
     )
     for grouped_id in grouped_ids[1:]:
         event(
             conn, "queue_joined", actor_id=actor_id, encounter_id=task["encounter_id"],
             task_id=grouped_id, room_id=task["room_id"], department=task["department"],
-            metadata={"queue_number": queue_number, "grouped_with": task["id"]},
+            metadata={"queue_number": queue_number, "queue_episode_id": queue_episode_id, "grouped_with": task["id"]},
         )
     ahead = conn.execute(
         """SELECT COUNT(DISTINCT queue_number) FROM care_tasks
@@ -469,7 +492,7 @@ def join_queue(conn: sqlite3.Connection, task: sqlite3.Row, actor_id: int) -> di
            AND queue_number < ? AND date(arrived_at) = date(?)""",
         (task["room_id"], queue_number, timestamp),
     ).fetchone()[0]
-    return {"ok": True, "queue_number": queue_number, "queue_ahead": ahead}
+    return {"ok": True, "queue_number": queue_number, "queue_ahead": ahead, "queue_episode_id": queue_episode_id}
 
 
 def room_floor(room: dict[str, Any]) -> int:
@@ -491,13 +514,7 @@ def queue_wait_minutes(conn: sqlite3.Connection, room_id: int, queue_number: int
     return sum(row["service_min"] for row in rows)
 
 
-def destination_groups(conn: sqlite3.Connection, encounter_id: int) -> list[dict[str, Any]]:
-    tasks = conn.execute(
-        "SELECT * FROM care_tasks WHERE encounter_id = ? AND kind = 'lab' ORDER BY id", (encounter_id,)
-    ).fetchall()
-    by_room: dict[int, list[sqlite3.Row]] = {}
-    for task in tasks:
-        by_room.setdefault(task["room_id"], []).append(task)
+def encounter_current_room(conn: sqlite3.Connection, encounter_id: int) -> dict[str, Any] | None:
     last_room = conn.execute(
         """SELECT room_id FROM care_tasks WHERE encounter_id = ? AND arrived_at IS NOT NULL
            ORDER BY COALESCE(completed_at, performed_at, started_at, called_at, arrived_at) DESC, id DESC LIMIT 1""",
@@ -508,7 +525,34 @@ def destination_groups(conn: sqlite3.Connection, encounter_id: int) -> list[dict
             "SELECT room_id FROM care_tasks WHERE encounter_id = ? AND kind = 'consultation' ORDER BY id LIMIT 1",
             (encounter_id,),
         ).fetchone()
-    current_room = dict(conn.execute("SELECT * FROM rooms WHERE id = ?", (last_room["room_id"],)).fetchone()) if last_room else None
+    if not last_room:
+        return None
+    room = conn.execute("SELECT * FROM rooms WHERE id = ?", (last_room["room_id"],)).fetchone()
+    return dict(room) if room else None
+
+
+def encounter_mobility(conn: sqlite3.Connection, encounter_id: int) -> tuple[str, float]:
+    profile = conn.execute(
+        """SELECT COALESCE(pp.mobility_support, 'none') mobility_support
+           FROM encounters e LEFT JOIN patient_profiles pp ON pp.patient_id = e.patient_id
+           WHERE e.id = ?""",
+        (encounter_id,),
+    ).fetchone()
+    support = profile["mobility_support"] if profile else "none"
+    return support, MOBILITY_TRAVEL_MULTIPLIERS.get(support, 1.0)
+
+
+def destination_groups(conn: sqlite3.Connection, encounter_id: int) -> list[dict[str, Any]]:
+    tasks = conn.execute(
+        "SELECT * FROM care_tasks WHERE encounter_id = ? AND kind = 'lab' ORDER BY id", (encounter_id,)
+    ).fetchall()
+    by_room: dict[int, list[sqlite3.Row]] = {}
+    for task in tasks:
+        by_room.setdefault(task["room_id"], []).append(task)
+    current_room = encounter_current_room(conn, encounter_id)
+    mobility_support, mobility_multiplier = encounter_mobility(conn, encounter_id)
+    encounter = conn.execute("SELECT priority FROM encounters WHERE id = ?", (encounter_id,)).fetchone()
+    prediction_time = datetime.now()
     rank = {"queued": 0, "arrived": 1, "in_progress": 2, "waiting_result": 3, "completed": 4}
     groups: list[dict[str, Any]] = []
     for room_id, room_tasks in by_room.items():
@@ -518,13 +562,131 @@ def destination_groups(conn: sqlite3.Connection, encounter_id: int) -> list[dict
         payloads = [task_payload(conn, task) for task in room_tasks]
         representative_payload = next(payload for payload in payloads if payload["id"] == representative["id"])
         wait = queue_wait_minutes(conn, room_id, representative["queue_number"])
-        travel = 0 if not current_room else 3 * abs(room_floor(room) - room_floor(current_room)) + (2 if room["zone"] != current_room["zone"] else 0)
+        base_travel = 0 if not current_room else 3 * abs(room_floor(room) - room_floor(current_room)) + (2 if room["zone"] != current_room["zone"] else 0)
+        travel = int(math.ceil(base_travel * mobility_multiplier))
+        catalog = conn.execute(
+            """SELECT COALESCE(MAX(sc.avg_service_min), 10) avg_service_min,
+                      COALESCE(MAX(sc.result_turnaround_min), 15) max_tat_min
+               FROM care_tasks ct LEFT JOIN service_catalog sc ON sc.code = ct.service_code
+               WHERE ct.encounter_id = ? AND ct.room_id = ? AND ct.kind = 'lab'""",
+            (encounter_id, room_id),
+        ).fetchone()
+        queue_snapshot = conn.execute(
+            """SELECT COUNT(DISTINCT CASE WHEN status = 'arrived' AND called_at IS NULL THEN queue_number END) queue_ahead,
+                      COUNT(DISTINCT CASE WHEN status IN ('arrived','in_progress') THEN encounter_id END) active_cases
+               FROM care_tasks WHERE room_id = ? AND kind = 'lab' AND date(arrived_at) = date(?)""",
+            (room_id, now()),
+        ).fetchone()
+        operations = conn.execute(
+            """SELECT active_staff, equipment_status FROM operational_snapshots
+               WHERE room_code = ? AND timestamp <= ? ORDER BY timestamp DESC LIMIT 1""",
+            (room["code"], now()),
+        ).fetchone()
+        equipment_available = int(not operations or operations["equipment_status"] != "maintenance")
         groups.append({
             "room_id": room_id, "room": room, "tasks": payloads,
             "status": status, "queue_number": representative["queue_number"], "queue_ahead": representative_payload["queue_ahead"],
             "queue_wait_min": wait, "travel_min": travel, "score": wait + travel,
+            "queue_ahead_snapshot": queue_snapshot["queue_ahead"] if queue_snapshot else 0,
+            "queued_work_min": wait, "active_cases": queue_snapshot["active_cases"] if queue_snapshot else 0,
+            "active_staff": max(1, operations["active_staff"]) if operations and operations["active_staff"] else 1,
+            "equipment_available": equipment_available, "eligible": bool(equipment_available),
+            "eligibility_reason": None if equipment_available else "EQUIPMENT_UNAVAILABLE",
+            "avg_service_min": catalog["avg_service_min"], "max_tat_min": catalog["max_tat_min"],
+            "prediction_hour": prediction_time.hour, "prediction_weekday": prediction_time.weekday(),
+            "is_peak": int(prediction_time.weekday() < 5 and 8 <= prediction_time.hour <= 11),
+            "priority": encounter["priority"] if encounter else "routine",
+            "mobility_support": mobility_support, "mobility_multiplier": mobility_multiplier,
         })
     return sorted(groups, key=lambda group: (rank[group["status"]], group["score"], group["room_id"]))
+
+
+def us2_route_recommendation(
+    conn: sqlite3.Connection, encounter_id: int, groups: list[dict[str, Any]], *, persist: bool = True
+) -> dict[str, Any]:
+    _, mobility_multiplier = encounter_mobility(conn, encounter_id)
+    current_room = encounter_current_room(conn, encounter_id)
+    recommendation = get_route_recommender().recommend(
+        groups, current_room, mobility_multiplier=mobility_multiplier,
+    )
+    for group in groups:
+        group.update(recommendation["group_predictions"].get(group["room_id"], {}))
+    route_room_ids = recommendation["route_room_ids"]
+    decision_id: str | None = None
+    if persist and route_room_ids:
+        snapshot = [
+            {
+                "room_id": group["room_id"], "status": group["status"],
+                "current_room_id": current_room["id"] if current_room else None,
+                "service_codes": sorted(task.get("service_code") for task in group["tasks"] if task.get("service_code")),
+                "queue_ahead": group.get("queue_ahead_snapshot", 0), "queued_work_min": group.get("queued_work_min", 0),
+                "queue_wait_min": group.get("queue_wait_min", 0), "travel_min": group.get("travel_min", 0),
+                "active_cases": group.get("active_cases", 0), "active_staff": group.get("active_staff", 1),
+                "equipment_available": group.get("equipment_available", 1),
+                "avg_service_min": group.get("avg_service_min", 10), "max_tat_min": group.get("max_tat_min", 15),
+                "prediction_hour": group.get("prediction_hour", 8),
+                "prediction_weekday": group.get("prediction_weekday", 0), "is_peak": group.get("is_peak", 0),
+                "priority": group.get("priority", "routine"),
+                "mobility_multiplier": group.get("mobility_multiplier", 1.0),
+                "must_follow_room_ids": sorted(set(group.get("must_follow_room_ids", ()))),
+            }
+            for group in groups if group["status"] == "queued"
+        ]
+        snapshot_json = json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        feature_hash = hashlib.sha256(snapshot_json.encode()).hexdigest()
+        previous = conn.execute(
+            """SELECT decision_id FROM us2_route_decisions WHERE encounter_id = ? AND feature_hash = ?
+               AND action_at IS NULL AND (julianday(?) - julianday(prediction_time)) * 86400 <= 30
+               ORDER BY prediction_time DESC LIMIT 1""",
+            (encounter_id, feature_hash, now()),
+        ).fetchone()
+        decision_id = previous["decision_id"] if previous else uuid.uuid4().hex
+        if not previous:
+            stored = {key: value for key, value in recommendation.items() if key != "group_predictions"}
+            conn.execute(
+                """INSERT INTO us2_route_decisions(decision_id, encounter_id, prediction_time, feature_hash,
+                   feature_version, model_version, recommendation_source, candidate_set_json,
+                   recommendation_json, fallback_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    decision_id, encounter_id, now(), feature_hash, recommendation["feature_version"],
+                    recommendation["model_version"], recommendation["source"], snapshot_json,
+                    json.dumps(stored, ensure_ascii=False, separators=(",", ":")), recommendation["fallback_reason"],
+                ),
+            )
+    return {
+        "recommended_room_id": route_room_ids[0] if route_room_ids else None,
+        "recommended_route_room_ids": route_room_ids,
+        "predicted_completion_p50_min": recommendation["completion_p50_min"],
+        "predicted_completion_p90_min": recommendation["completion_p90_min"],
+        "recommendation_source": recommendation["source"],
+        "recommendation_reason_codes": recommendation["reason_codes"],
+        "recommendation_fallback_reason": recommendation["fallback_reason"],
+        "model_version": recommendation["model_version"],
+        "feature_version": recommendation["feature_version"],
+        "decision_id": decision_id,
+    }
+
+
+def finalize_us2_outcomes(conn: sqlite3.Connection, encounter_id: int) -> None:
+    incomplete = conn.execute(
+        "SELECT COUNT(*) FROM care_tasks WHERE encounter_id = ? AND kind = 'lab' AND status != 'completed'",
+        (encounter_id,),
+    ).fetchone()[0]
+    if incomplete:
+        return
+    tasks = conn.execute(
+        """SELECT id, room_id, service_code, queue_episode_id,
+                  ROUND((julianday(started_at) - julianday(arrived_at)) * 1440, 3) queue_wait_min,
+                  ROUND((julianday(performed_at) - julianday(started_at)) * 1440, 3) service_duration_min,
+                  ROUND((julianday(result_ready_at) - julianday(performed_at)) * 1440, 3) result_tat_min
+           FROM care_tasks WHERE encounter_id = ? AND kind = 'lab' ORDER BY id""",
+        (encounter_id,),
+    ).fetchall()
+    outcome = {"label_version": "us2-route-labels-v1", "tasks": [dict(task) for task in tasks], "label_matured_at": now()}
+    conn.execute(
+        "UPDATE us2_route_decisions SET outcome_json = ? WHERE encounter_id = ? AND outcome_json IS NULL",
+        (json.dumps(outcome, ensure_ascii=False, separators=(",", ":")), encounter_id),
+    )
 
 
 def refresh_ready_tasks(conn: sqlite3.Connection, encounter_id: int, actor_id: int | None = None) -> None:
@@ -686,13 +848,12 @@ def encounter_detail(encounter_id: int, user: dict[str, Any] = Depends(user_from
         tasks = conn.execute("SELECT * FROM care_tasks WHERE encounter_id = ? ORDER BY id", (encounter_id,)).fetchall()
         encounter["tasks"] = [task_payload(conn, task) for task in tasks]
         groups = destination_groups(conn, encounter_id)
-        active_groups = [group for group in groups if group["status"] == "queued"]
-        recommended = min(active_groups, key=lambda group: group["score"], default=None)
+        route = us2_route_recommendation(conn, encounter_id, groups)
         encounter["destination_groups"] = groups
-        encounter["recommended_room_id"] = recommended["room_id"] if recommended else None
+        encounter.update(route)
         encounter["selected_room_id"] = encounter.get("selected_room_id")
         encounter["recommendation_updated_at"] = now()
-        encounter["recommendation_reason"] = "Thời gian chờ dự kiến + thời gian di chuyển"
+        encounter["recommendation_reason"] = "US2 tối ưu ETA p90" if route["recommendation_source"] == "model" else "Heuristic thời gian chờ + di chuyển"
         encounter["records"] = [
             dict(row)
             for row in conn.execute(
@@ -721,12 +882,11 @@ def patient_dashboard(user: dict[str, Any] = Depends(require("patient"))) -> dic
         tasks = conn.execute("SELECT * FROM care_tasks WHERE encounter_id = ? ORDER BY id", (row["id"],)).fetchall()
         encounter["tasks"] = [task_payload(conn, task) for task in tasks]
         groups = destination_groups(conn, row["id"])
-        active_groups = [group for group in groups if group["status"] == "queued"]
-        recommended = min(active_groups, key=lambda group: group["score"], default=None)
+        route = us2_route_recommendation(conn, row["id"], groups)
         encounter["destination_groups"] = groups
-        encounter["recommended_room_id"] = recommended["room_id"] if recommended else None
+        encounter.update(route)
         encounter["recommendation_updated_at"] = now()
-        encounter["recommendation_reason"] = "Thời gian chờ dự kiến + thời gian di chuyển"
+        encounter["recommendation_reason"] = "US2 tối ưu ETA p90" if route["recommendation_source"] == "model" else "Heuristic thời gian chờ + di chuyển"
         next_task = next(
             (item for item in encounter["tasks"] if item["status"] in ("queued", "arrived", "in_progress")),
             next((item for item in encounter["tasks"] if item["status"] == "waiting_result"), None),
@@ -851,21 +1011,35 @@ def select_route(encounter_id: int, body: RouteSelectionBody, user: dict[str, An
     with db() as conn:
         encounter = can_access_encounter(conn, user, encounter_id)
         groups = destination_groups(conn, encounter_id)
-        selectable = [group for group in groups if group["room_id"] == body.room_id and group["status"] == "queued"]
+        route = us2_route_recommendation(conn, encounter_id, groups)
+        selectable = [group for group in groups if group["room_id"] == body.room_id and group["status"] == "queued" and group.get("eligible", True)]
         if not selectable:
             raise HTTPException(422, "Phòng này không có dịch vụ đang chờ thực hiện.")
         selected = selectable[0]
-        recommended = min((group for group in groups if group["status"] == "queued"), key=lambda group: group["score"], default=None)
+        recommended_room_id = route["recommended_room_id"]
         transition(
             conn,
             "route_selected",
             mutate=lambda: conn.execute("UPDATE encounters SET selected_room_id = ? WHERE id = ?", (body.room_id, encounter_id)),
             actor_id=user["id"], encounter_id=encounter_id, room_id=body.room_id,
             department=selected["room"]["department"],
-            metadata={"score": selected["score"], "queue_wait_min": selected["queue_wait_min"], "travel_min": selected["travel_min"], "recommended": bool(recommended and recommended["room_id"] == body.room_id)},
+            metadata={
+                "decision_id": route["decision_id"], "score": selected["score"],
+                "queue_wait_min": selected["queue_wait_min"], "travel_min": selected["travel_min"],
+                "predicted_wait_p50_min": selected.get("predicted_wait_p50_min"),
+                "predicted_wait_p90_min": selected.get("predicted_wait_p90_min"),
+                "recommended": recommended_room_id == body.room_id,
+                "recommendation_source": route["recommendation_source"], "model_version": route["model_version"],
+            },
         )
+        if route["decision_id"]:
+            conn.execute(
+                """UPDATE us2_route_decisions SET action_room_id = ?, action_at = ?, override_reason = ?
+                   WHERE decision_id = ?""",
+                (body.room_id, now(), None if recommended_room_id == body.room_id else "PATIENT_OVERRIDE", route["decision_id"]),
+            )
         task = task_for_action(conn, selected["tasks"][0]["id"])
-        return join_queue(conn, task, user["id"]) | {"selected_room_id": body.room_id}
+        return join_queue(conn, task, user["id"]) | {"selected_room_id": body.room_id, "decision_id": route["decision_id"]}
 
 
 @app.post("/api/care-tasks/{task_id}/arrive")
@@ -954,6 +1128,7 @@ def miss_task(task_id: int, user: dict[str, Any] = Depends(require("doctor", "op
         ).fetchone()[0]
         grouped_ids = [item["id"] for item in task_group(conn, task, ("arrived",))]
         removed = miss_count >= 2
+        next_queue_episode_id = None if removed else uuid.uuid4().hex
         queue_number = None if removed else conn.execute(
             "SELECT COALESCE(MAX(queue_number), 0) + 1 FROM care_tasks WHERE room_id = ? AND date(arrived_at) = date(?)",
             (task["room_id"], now()),
@@ -962,7 +1137,7 @@ def miss_task(task_id: int, user: dict[str, Any] = Depends(require("doctor", "op
         def update_queue() -> None:
             if removed:
                 conn.execute(
-                    f"UPDATE care_tasks SET status = 'queued', arrived_at = NULL, queue_number = NULL, called_at = NULL WHERE id IN ({','.join('?' for _ in grouped_ids)})",
+                    f"UPDATE care_tasks SET status = 'queued', arrived_at = NULL, queue_number = NULL, called_at = NULL, queue_episode_id = NULL WHERE id IN ({','.join('?' for _ in grouped_ids)})",
                     grouped_ids,
                 )
                 conn.execute(
@@ -971,14 +1146,14 @@ def miss_task(task_id: int, user: dict[str, Any] = Depends(require("doctor", "op
                 )
             else:
                 conn.execute(
-                    f"UPDATE care_tasks SET arrived_at = ?, queue_number = ?, called_at = NULL WHERE id IN ({','.join('?' for _ in grouped_ids)})",
-                    (now(), queue_number, *grouped_ids),
+                    f"UPDATE care_tasks SET arrived_at = ?, queue_number = ?, called_at = NULL, queue_episode_id = ? WHERE id IN ({','.join('?' for _ in grouped_ids)})",
+                    (now(), queue_number, next_queue_episode_id, *grouped_ids),
                 )
 
         transition(
             conn, "patient_missed_call", mutate=update_queue, actor_id=user["id"],
             encounter_id=task["encounter_id"], task_id=task_id, room_id=task["room_id"],
-            department=task["department"], metadata={"miss_count": miss_count, "old_queue_number": task["queue_number"], "new_queue_number": queue_number, "removed": removed, "grouped_task_ids": grouped_ids},
+            department=task["department"], metadata={"miss_count": miss_count, "old_queue_number": task["queue_number"], "new_queue_number": queue_number, "queue_episode_id": next_queue_episode_id, "removed": removed, "grouped_task_ids": grouped_ids},
         )
         return {"ok": True, "miss_count": miss_count, "queue_number": queue_number, "removed": removed}
 
@@ -1033,6 +1208,7 @@ def record_result(task_id: int, body: ResultBody, user: dict[str, Any] = Depends
         )
         event(conn, "lab_result_ready", actor_id=user["id"], encounter_id=task["encounter_id"], task_id=task_id, room_id=task["room_id"], department=task["department"])
         refresh_ready_tasks(conn, task["encounter_id"], user["id"])
+        finalize_us2_outcomes(conn, task["encounter_id"])
     return {"ok": True}
 
 

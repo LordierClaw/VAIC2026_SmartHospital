@@ -17,12 +17,12 @@ type Role = 'patient' | 'doctor' | 'ops'
 type User = { id: number; email: string; role: Role; display_name: string; patient_id: number | null }
 type Room = { id: number; code: string; name: string; department: string; building: string; floor: string; zone: string; instructions: string }
 type Task = { id: number; encounter_id: number; kind: 'consultation' | 'followup' | 'lab' | 'pharmacy'; label: string; department: string; room_id: number; status: string; estimated_wait_min: number; instructions: string; room: Room; result_text?: string | null; dependencies: number[]; patient_name?: string; queue_number?: number | null; queue_ahead?: number; called_at?: string | null }
-type DestinationGroup = { room_id: number; room: Room; tasks: Task[]; status: string; queue_number?: number | null; queue_ahead?: number; queue_wait_min: number; travel_min: number; score: number }
+type DestinationGroup = { room_id: number; room: Room; tasks: Task[]; status: string; eligible?: boolean; eligibility_reason?: string | null; queue_number?: number | null; queue_ahead?: number; queue_wait_min: number; travel_min: number; score: number; predicted_wait_p50_min?: number; predicted_wait_p90_min?: number; predicted_service_p50_min?: number; predicted_service_p90_min?: number; predicted_result_tat_p50_min?: number; predicted_result_tat_p90_min?: number }
 type Service = { code: string; name: string; department_code: string; avg_service_min: number; result_turnaround_min: number; preparation: string; room_id: number; room_name: string; floor: string; zone: string }
 type EventLog = { id: number; timestamp: string; type: string; department?: string | null }
 type RecordItem = { phase: string; symptoms: string; notes: string; diagnosis: string; doctor_name?: string }
 type Prescription = { medication: string; instructions: string; revisit_date?: string | null }
-type Encounter = { id: number; status: string; patient_name: string; checkin_at?: string | null; paid_at?: string | null; doctor_name?: string | null; tasks: Task[]; next_task?: Task | null; events?: EventLog[]; records?: RecordItem[]; prescriptions?: Prescription[]; destination_groups?: DestinationGroup[]; recommended_room_id?: number | null; selected_room_id?: number | null; recommendation_updated_at?: string; recommendation_reason?: string }
+type Encounter = { id: number; status: string; patient_name: string; checkin_at?: string | null; paid_at?: string | null; doctor_name?: string | null; tasks: Task[]; next_task?: Task | null; events?: EventLog[]; records?: RecordItem[]; prescriptions?: Prescription[]; destination_groups?: DestinationGroup[]; recommended_room_id?: number | null; recommended_route_room_ids?: number[]; selected_room_id?: number | null; predicted_completion_p50_min?: number; predicted_completion_p90_min?: number; recommendation_source?: 'model' | 'heuristic'; recommendation_reason_codes?: string[]; recommendation_fallback_reason?: string | null; recommendation_updated_at?: string; recommendation_reason?: string; model_version?: string }
 type Suggestion = { scheduled_for: string; bookings: number; rank: number; label: string }
 type OpsData = { encounters: Encounter[]; labs: Task[]; pharmacy: Task[]; doctors: Pick<User, 'id' | 'display_name'>[]; rooms: Room[] }
 
@@ -124,7 +124,7 @@ function PatientView() {
 </Card>)}</CardContent>
 </Card>
 </section>
-  const groups = dashboard.destination_groups ?? []; const selectedGroup = groups.find((group) => group.room_id === dashboard.selected_room_id && group.status === 'queued'); const recommended = groups.find((group) => group.room_id === dashboard.recommended_room_id && group.status === 'queued'); const activeGroup = groups.find((group) => group.status === 'arrived' || group.status === 'in_progress') ?? selectedGroup ?? recommended; const next = dashboard.next_task
+  const groups = dashboard.destination_groups ?? []; const selectedGroup = groups.find((group) => group.room_id === dashboard.selected_room_id && group.status === 'queued'); const recommended = groups.find((group) => group.room_id === dashboard.recommended_room_id && group.status === 'queued'); const activeGroup = groups.find((group) => group.status === 'arrived' || group.status === 'in_progress') ?? selectedGroup ?? recommended; const next = dashboard.next_task; const recommendedRoute = (dashboard.recommended_route_room_ids ?? []).map((roomId) => groups.find((group) => group.room_id === roomId)?.room.name).filter(Boolean)
   return <section id="journey">
 <div className="page-heading">
 <div>
@@ -177,7 +177,8 @@ function PatientView() {
 </CardHeader>
 <CardContent>
 <p className="text-sm opacity-90">{locationLabel(activeGroup.room)}</p>
-<p className="mt-3 text-sm opacity-80">Chờ khoảng {activeGroup.queue_wait_min} phút · di chuyển {activeGroup.travel_min} phút. {dashboard.recommendation_reason}</p>{activeGroup.status === 'queued' && <Button data-testid="patient-arrive" className="mt-5 bg-white text-cyan-800 hover:bg-white/90" onClick={() => void action(`/encounters/${dashboard.id}/route-selection`, { room_id: activeGroup.room_id })}>
+<p className="mt-3 text-sm opacity-80">Chờ p50/p90: {activeGroup.predicted_wait_p50_min ?? activeGroup.queue_wait_min}/{activeGroup.predicted_wait_p90_min ?? activeGroup.queue_wait_min} phút · di chuyển {activeGroup.travel_min} phút.</p>
+    {recommendedRoute.length > 0 && <div className="route-summary"><strong>Lộ trình: {recommendedRoute.join(' → ')}</strong><span>Hoàn tất dự kiến p50/p90: {dashboard.predicted_completion_p50_min ?? '—'}/{dashboard.predicted_completion_p90_min ?? '—'} phút</span><small>{dashboard.recommendation_source === 'model' ? `Model ${dashboard.model_version}` : 'Fallback heuristic'} · cập nhật {displayDate(dashboard.recommendation_updated_at)}</small></div>}{activeGroup.status === 'queued' && <Button data-testid="patient-arrive" className="mt-5 bg-white text-cyan-800 hover:bg-white/90" onClick={() => void action(`/encounters/${dashboard.id}/route-selection`, { room_id: activeGroup.room_id })}>
 <Check /> Chọn phòng & vào hàng chờ</Button>}{activeGroup.status === 'arrived' && !activeGroup.tasks.some((task) => task.called_at) && <div className="queue-ticket">
 <span>Số thứ tự chung</span>
 <strong>{activeGroup.queue_number}</strong>
@@ -203,9 +204,9 @@ function PatientView() {
 <CardContent>{groups.some((group) => group.status === 'queued') ? groups.filter((group) => group.status === 'queued').map((group) => <div className="destination-row" key={group.room_id}>
 <div>
 <strong>{group.room.name}</strong>
-<p>{group.tasks.map((task) => task.label).join(' · ')} · chờ {group.queue_wait_min} phút · đi {group.travel_min} phút</p>
+<p>{group.tasks.map((task) => task.label).join(' · ')} · chờ p50/p90 {group.predicted_wait_p50_min ?? group.queue_wait_min}/{group.predicted_wait_p90_min ?? group.queue_wait_min} phút · làm {group.predicted_service_p50_min ?? '—'} phút · trả kết quả {group.predicted_result_tat_p50_min ?? '—'} phút · đi {group.travel_min} phút</p>
 </div>
-<Button size="sm" variant={group.room_id === activeGroup.room_id ? 'secondary' : 'outline'} disabled={group.room_id === activeGroup.room_id} onClick={() => void action(`/encounters/${dashboard.id}/route-selection`, { room_id: group.room_id })}>{group.room_id === dashboard.recommended_room_id ? 'Chọn gợi ý & vào hàng' : 'Chọn & vào hàng chờ'}</Button>
+<Button size="sm" variant={group.room_id === activeGroup.room_id ? 'secondary' : 'outline'} disabled={group.room_id === activeGroup.room_id || group.eligible === false} onClick={() => void action(`/encounters/${dashboard.id}/route-selection`, { room_id: group.room_id })}>{group.eligible === false ? 'Tạm không khả dụng' : group.room_id === dashboard.recommended_room_id ? 'Chọn gợi ý & vào hàng' : 'Chọn & vào hàng chờ'}</Button>
 </div>) : <p className="empty">Không còn điểm cận lâm sàng chưa thực hiện.</p>}</CardContent>
 </Card>
 </> : next ? <div className="grid grid-2">
