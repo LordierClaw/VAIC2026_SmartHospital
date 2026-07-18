@@ -210,12 +210,6 @@ def _training_frame(snapshots: pd.DataFrame, labels: pd.DataFrame) -> pd.DataFra
         "patient_ready_delay_min",
         "ready_when_called",
         "label_available",
-        "active_travel_min",
-        "scenario_name",
-        "mobility_band",
-        "appointment_source",
-        "specialty",
-        "shift",
     ]
     frame = labels[[column for column in target_columns if column in labels]].copy()
     safe_columns = [
@@ -225,21 +219,22 @@ def _training_frame(snapshots: pd.DataFrame, labels: pd.DataFrame) -> pd.DataFra
         "mobility_band",
         "readiness_state",
         "explicit_return_delay_min",
+        "travel_p90",
         "service_group_count",
         "expected_work_units",
         "incident_regime",
+        "appointment_source",
+        "specialty",
+        "shift",
     ]
     safe = snapshots[[column for column in safe_columns if column in snapshots]].drop_duplicates("encounter_id")
     frame = frame.merge(safe, on="encounter_id", how="left", suffixes=("", "_feature"))
-    for column in ("mobility_band", "scenario_name"):
-        feature_column = f"{column}_feature"
-        if feature_column in frame:
-            frame[column] = frame[feature_column].combine_first(frame.get(column))
-            frame = frame.drop(columns=[feature_column])
+    frame["scenario_name"] = frame.get("incident_regime", "NORMAL")
     frame["workload_ahead_min"] = pd.to_numeric(frame.get("workload_ahead_min", 0), errors="coerce").fillna(0.0)
     frame["active_server_count"] = pd.to_numeric(frame.get("staff_capacity", 1), errors="coerce").fillna(1.0).clip(lower=1)
     frame["readiness_state"] = frame.get("readiness_state", "READY_IN_QUEUE").fillna("READY_IN_QUEUE")
     frame["explicit_return_delay_min"] = pd.to_numeric(frame.get("explicit_return_delay_min", 0), errors="coerce").fillna(0.0)
+    frame["travel_p90"] = pd.to_numeric(frame.get("travel_p90", 5), errors="coerce").fillna(5.0)
     frame["service_group_count"] = pd.to_numeric(frame.get("service_group_count", 1), errors="coerce").fillna(1.0)
     frame["expected_work_units"] = pd.to_numeric(frame.get("expected_work_units", 1), errors="coerce").fillna(1.0)
     frame["incident_regime"] = frame.get("incident_regime", "NORMAL").fillna("NORMAL")
@@ -255,7 +250,7 @@ def _candidates_from_predictions(frame: pd.DataFrame, pred: pd.DataFrame) -> pd.
             "eligible": True,
             "capacity": 100,
             "wait_p90": float(pred.loc[index, "wait_p90"]),
-            "travel_p90": float(row.get("active_travel_min", 1.0)),
+            "travel_p90": float(row.get("travel_p90", 5.0)),
             "ready_probability": float(pred.loc[index, "ready_probability"]),
             "workload_after": float(row.get("workload_ahead_min", 0.0)),
             "priority": 0,

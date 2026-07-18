@@ -52,9 +52,13 @@ def test_training_frame_features_do_not_come_from_label_targets() -> None:
         "mobility_band": ["FAST"],
         "readiness_state": ["READY_IN_QUEUE"],
         "explicit_return_delay_min": [3.0],
+        "travel_p90": [7.0],
         "service_group_count": [4],
         "expected_work_units": [5.0],
         "incident_regime": ["NORMAL"],
+        "appointment_source": ["appointment"],
+        "specialty": ["general"],
+        "shift": ["morning"],
     })
     labels = pd.DataFrame({
         "encounter_id": ["enc-1"],
@@ -63,10 +67,21 @@ def test_training_frame_features_do_not_come_from_label_targets() -> None:
         "ready_when_called": [1],
         "hospital_caused_wait_min": [777.0],
         "service_duration_min": [666.0],
+        "active_travel_min": [555.0],
+        "scenario_name": ["LABEL_ONLY"],
+        "appointment_source": ["LABEL_ONLY"],
+        "specialty": ["LABEL_ONLY"],
+        "shift": ["LABEL_ONLY"],
         "label_available": [True],
     })
     frame = _training_frame(snapshots, labels)
     assert frame.loc[0, "workload_ahead_min"] == 12.0
     assert frame.loc[0, "active_server_count"] == 2.0
     assert frame.loc[0, "explicit_return_delay_min"] == 3.0
+    assert frame.loc[0, "travel_p90"] == 7.0
+    assert frame.loc[0, "appointment_source"] == "appointment"
+    assert frame.loc[0, "specialty"] == "general"
+    assert frame.loc[0, "shift"] == "morning"
+    assert "active_travel_min" not in frame.columns
+    assert frame.loc[0, "scenario_name"] != "LABEL_ONLY"
     assert frame.loc[0, "queue_wait_if_ready_min"] == 99.0

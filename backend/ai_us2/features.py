@@ -62,6 +62,7 @@ def _build_snapshots(events: pd.DataFrame) -> pd.DataFrame:
                 "expected_work_units": float(pd.to_numeric(decision_rows.get("expected_work_units", pd.Series([1.0])), errors="coerce").fillna(1.0).sum()),
                 "max_dependency_depth": int(pd.to_numeric(decision_rows.get("dependency_depth", pd.Series([0])), errors="coerce").fillna(0).max()),
                 "explicit_return_delay_min": _explicit_return_delay(available, prediction_time),
+                "travel_p90": _travel_proxy(candidate),
                 "mobility_band": _last_value(available, "mobility_band", "UNKNOWN"),
                 "readiness_state": _last_value(available, "readiness_state", "UNKNOWN"),
                 "appointment_source": _last_value(available, "appointment_source", "unknown"),
@@ -157,6 +158,11 @@ def _explicit_return_delay(frame: pd.DataFrame, prediction_time: pd.Timestamp) -
     if values.empty:
         return 0.0
     return max(0.0, (values.iloc[-1] - pd.Timestamp(prediction_time)).total_seconds() / 60)
+
+
+def _travel_proxy(row: pd.Series) -> float:
+    mobility = str(row.get("mobility_band", "NORMAL"))
+    return {"FAST": 3.0, "NORMAL": 5.0, "SLOW": 8.0, "ASSISTED": 10.0}.get(mobility, 5.0)
 
 
 def _last_value(frame: pd.DataFrame, column: str, default: object) -> object:
