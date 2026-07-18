@@ -76,6 +76,7 @@ function Login({ onLogin }: { onLogin: (user: User) => void }) {
 <Button type="button" data-testid="login-doctor" variant="outline" onClick={() => setEmail('doctor@demo.local')}>Bác sĩ</Button>
 <Button type="button" data-testid="login-ops" variant="outline" onClick={() => setEmail('ops@demo.local')}>Nhân viên y tế</Button>
 </div>
+<p className="mb-4 rounded-md bg-amber-50 px-3 py-2 text-center text-xs text-amber-800">Dữ liệu trên hệ thống chỉ là mock data để demo AI, không dùng cho vận hành y tế thực tế.</p>
 <form className="form-grid" onSubmit={submit}>
 <div>
 <Label htmlFor="email">Email demo</Label>
