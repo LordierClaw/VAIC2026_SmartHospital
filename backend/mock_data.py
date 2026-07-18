@@ -151,7 +151,7 @@ def _seed_reference_data(conn: sqlite3.Connection, anchor: date) -> dict[str, li
     doctor_rows = [("doctor@demo.local", "Bác sĩ Trần Quốc Minh", "Nội tổng quát")] + [(f"bac-si-{index}@example.test", f"Bác sĩ {name}", doctor_specs[index - 1]) for index, name in enumerate(names, 2)]
     for email, display_name, specialty in doctor_rows:
         conn.execute("INSERT OR IGNORE INTO users(email, password_hash, role, display_name, specialty) VALUES (?, 'mock', 'doctor', ?, ?)", (email, display_name, specialty))
-    support_specs = [("ops@demo.local", "Điều phối viên Hồng", "reception", "RECEPTION")] + [
+    support_specs = [("ops@demo.local", "Nhân viên y tế Hồng", "reception", "RECEPTION")] + [
         *[(f"dieu-duong-{i}@example.test", f"Điều dưỡng {i}", "nurse", "OUTPATIENT") for i in range(1, 9)],
         *[(f"ky-thuat-xn-{i}@example.test", f"Kỹ thuật viên xét nghiệm {i}", "lab_technician", "LAB") for i in range(1, 7)],
         *[(f"ky-thuat-cdha-{i}@example.test", f"Kỹ thuật viên hình ảnh {i}", "imaging_technician", "IMAGING") for i in range(1, 5)],

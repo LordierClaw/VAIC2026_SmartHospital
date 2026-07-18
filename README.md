@@ -28,7 +28,7 @@ Mở `http://127.0.0.1:5173`.
 | --- | --- | --- |
 | Bệnh nhân | `patient@demo.local` | `demo123` |
 | Bác sĩ | `doctor@demo.local` | `demo123` |
-| Vận hành | `ops@demo.local` | `demo123` |
+| Nhân viên y tế | `ops@demo.local` | `demo123` |
 
 ## Kiểm tra
 
@@ -42,4 +42,4 @@ npm run lint
 npm run build
 ```
 
-Backend ghi event bất biến cho các mốc nghiệp vụ và tài khoản vận hành có thể xuất CSV từ màn hình **Dữ liệu**. Các gợi ý lịch và thời gian chờ chỉ là mock, để dành dữ liệu cho tích hợp AI sau này.
+Backend ghi event bất biến cho các mốc nghiệp vụ và tài khoản nhân viên y tế có thể xuất CSV từ màn hình **Dữ liệu**. Phạm vi AI ưu tiên tối ưu lộ trình khám (US2), sau đó gợi ý lịch hẹn (US1), và cuối cùng mới dự báo nhu cầu bệnh nhân/vật tư/thiết bị (US3).

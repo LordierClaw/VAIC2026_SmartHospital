@@ -21,14 +21,14 @@ Tài liệu dùng bốn nhãn:
 | **Đã có** | Đã tồn tại trong code và có thể chạy trong MVP. |
 | **Mock/heuristic** | Có giao diện hoặc thuật toán minh họa nhưng chưa phải tích hợp thật hay mô hình AI. |
 | **Thiếu** | Chưa có trong code hiện tại. |
-| **AI candidate** | Có thể dùng AI khi đã có dữ liệu thật, nhãn rõ ràng và cơ chế giám sát. |
+| **US1/US2/US3** | Thuộc một trong ba use case AI đã chốt; mọi bài toán AI khác nằm ngoài phạm vi. |
 
 ## 2. Kết luận nhanh về hiện trạng
 
 MVP hiện đã chạy được một ca ngoại trú xuyên ba vai trò:
 
 - Bệnh nhân đặt lịch, check-in, thanh toán mock, vào hàng chờ và theo dõi hành trình.
-- Vận hành tiếp nhận walk-in, điều phối bác sĩ/phòng, quản lý hàng chờ cận lâm sàng, trả kết quả và phát thuốc.
+- Nhân viên y tế tiếp nhận walk-in, điều phối bác sĩ/phòng, quản lý hàng chờ cận lâm sàng, trả kết quả và phát thuốc.
 - Bác sĩ gọi số, xác nhận người bệnh vào phòng, ghi khám, chọn dịch vụ từ catalog, xem kết quả, kết luận và kê đơn.
 - Dịch vụ cùng một phòng được gom thành một lượt phục vụ và dùng chung số chờ; kết quả vẫn lưu riêng từng dịch vụ.
 - Chọn điểm đến cận lâm sàng đồng thời đưa người bệnh vào hàng chờ.
@@ -40,10 +40,11 @@ MVP hiện đã chạy được một ca ngoại trú xuyên ba vai trò:
 Tuy nhiên, đây vẫn là MVP trình diễn:
 
 - Gợi ý lịch và gợi ý phòng chưa phải AI; chỉ là xếp hạng theo số lịch, hàng chờ và khoảng cách tầng/khu.
+- Phạm vi AI chỉ gồm ba use case và ưu tiên theo thứ tự **US2 tối ưu lộ trình khám → US1 gợi ý lịch hẹn → US3 dự báo nhu cầu bệnh nhân/vật tư/thiết bị**.
 - Kết quả cận lâm sàng chưa tự về nền; nhân viên bấm trả từng kết quả.
 - Chưa có sơ đồ SVG/bản đồ thật; frontend mới hiển thị tòa nhà, tầng, khu, phòng và hướng dẫn dạng chữ.
 - Hồ sơ bệnh án chưa có chữ ký/xác nhận điện tử, versioning, chuẩn liên thông hay đầy đủ trường theo hồ sơ bệnh án thật.
-- Tài khoản vận hành đang gộp lễ tân, điều dưỡng, kỹ thuật viên và dược sĩ vào một role `ops`.
+- Tài khoản **Nhân viên y tế** đang gộp lễ tân, điều dưỡng, kỹ thuật viên và dược sĩ vào role kỹ thuật `ops`.
 - Dữ liệu tổng hợp phù hợp để demo pipeline và kiểm thử, không đủ giá trị để huấn luyện mô hình quyết định lâm sàng.
 
 ## 3. Cơ sở nghiệp vụ tham khảo tại Việt Nam
@@ -124,27 +125,27 @@ flowchart TD
 
 | Bước | Nghiệp vụ | Ai thao tác | Trạng thái/event chính | Hiện trạng | AI |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Bệnh nhân chọn lịch hoặc đến trực tiếp | Bệnh nhân / lễ tân | `appointment_created` hoặc `walk_in_registered` | **Đã có** | Gợi ý slot là **mock**, AI có thể dự báo tải/no-show sau này. |
-| 2 | Xác nhận đã đến viện | Bệnh nhân / ops | Encounter có `checkin_at`, event `checked_in` | **Đã có** | Không cần AI. |
-| 3 | Xác nhận phí khám ngoại trú | Bệnh nhân / ops | `paid_at`, `outpatient_fee_paid` | **Mock** 150.000đ | Không cần AI. |
-| 4 | Gán bác sĩ cùng chuyên khoa và phòng khám | Ops | `doctor_room_assigned`; tạo consultation task | **Đã có**, bác sĩ tự động là người ít ca hoạt động nhất | Có thể dùng tối ưu vận hành, nhưng quy tắc hiện tại đủ cho MVP. |
-| 5 | Vào hàng chờ khám ban đầu | Bệnh nhân | Task `queued → arrived`, cấp số, `queue_joined` | **Đã có** | ETA gọi số là AI candidate; cấp số không cần AI. |
+| 1 | Bệnh nhân chọn lịch hoặc đến trực tiếp | Bệnh nhân / lễ tân | `appointment_created` hoặc `walk_in_registered` | **Đã có** | **US1**: xếp hạng khung giờ phù hợp và ít chờ; hiện chỉ là mock. |
+| 2 | Xác nhận đã đến viện | Bệnh nhân / nhân viên y tế (`ops`) | Encounter có `checkin_at`, event `checked_in` | **Đã có** | Không cần AI. |
+| 3 | Xác nhận phí khám ngoại trú | Bệnh nhân / nhân viên y tế (`ops`) | `paid_at`, `outpatient_fee_paid` | **Mock** 150.000đ | Không cần AI. |
+| 4 | Gán bác sĩ cùng chuyên khoa và phòng khám | Nhân viên y tế (`ops`) | `doctor_room_assigned`; tạo consultation task | **Đã có**, bác sĩ tự động là người ít ca hoạt động nhất | **US2**: xếp hạng bác sĩ phù hợp trong tập hợp hợp lệ. |
+| 5 | Vào hàng chờ khám ban đầu | Bệnh nhân | Task `queued → arrived`, cấp số, `queue_joined` | **Đã có** | ETA là tín hiệu đầu vào của **US2**; cấp số là rule. |
 | 6 | Gọi số và xác nhận người bệnh vào phòng | Bác sĩ | `patient_called`, sau đó `service_started` | **Đã có** | Không cần AI. |
-| 7 | Nếu vắng, xử lý lại hàng chờ | Bác sĩ/ops | `patient_missed_call` | **Đã có**: lần 1 xuống cuối hàng; lần 2 rời hàng và trở lại `queued` | Không cần AI. |
-| 8 | Bác sĩ ghi triệu chứng, ghi chú, chẩn đoán và chỉ định | Bác sĩ | `clinical_consultation_completed`, `lab_ordered` | **Đã có** dạng text + catalog | Gợi ý chỉ định/diagnosis là AI lâm sàng rủi ro cao, không nên tự động trong MVP. |
+| 7 | Nếu vắng, xử lý lại hàng chờ | Bác sĩ/nhân viên y tế (`ops`) | `patient_missed_call` | **Đã có**: lần 1 xuống cuối hàng; lần 2 rời hàng và trở lại `queued` | Không cần AI. |
+| 8 | Bác sĩ ghi triệu chứng, ghi chú, chẩn đoán và chỉ định | Bác sĩ | `clinical_consultation_completed`, `lab_ordered` | **Đã có** dạng text + catalog | AI không gợi ý chỉ định/chẩn đoán; bác sĩ quyết định, **US2** chỉ tối ưu lộ trình sau đó. |
 | 9 | Backend ánh xạ dịch vụ sang phòng | Backend | Một `CareTask` cho mỗi dịch vụ; nhóm suy ra theo `(encounter_id, room_id)` | **Đã có** | Không cần AI. |
 | 10 | Tạo lượt tái khám bị khóa | Backend | Follow-up `blocked`, dependencies trỏ tới từng task | **Đã có** | Không cần AI. |
-| 11 | Xếp hạng các phòng còn phải đến | Backend + patient UI | `recommended_room_id`, wait/travel/score | **Heuristic** cập nhật mỗi 5 giây | Đây là AI candidate ưu tiên cao khi có dữ liệu thật. |
-| 12 | Bệnh nhân chọn phòng gợi ý hoặc phòng khác hợp lệ | Bệnh nhân | `route_selected` | **Đã có** | Có thể học xác suất chấp nhận gợi ý; quyết định cuối vẫn thuộc người bệnh. |
+| 11 | Xếp hạng các phòng còn phải đến | Backend + patient UI | `recommended_room_id`, wait/travel/score | **Heuristic** cập nhật mỗi 5 giây | **US2 — ưu tiên cao nhất**. |
+| 12 | Bệnh nhân chọn phòng gợi ý hoặc phòng khác hợp lệ | Bệnh nhân | `route_selected` | **Đã có** | **US2** học từ lựa chọn/override; quyết định cuối vẫn thuộc người bệnh. |
 | 13 | Chọn phòng đồng thời vào hàng chờ | Backend | Cả nhóm `queued → arrived`, chung `queue_number` | **Đã có** | Không cần AI. |
-| 14 | Phòng gọi số và xác nhận vào phòng | Ops / bác sĩ phụ trách | `patient_called`, `service_started` | **Đã có** | Không cần AI. |
-| 15 | Làm tất cả dịch vụ cùng phòng trong một lượt | Ops | Cả nhóm `in_progress → waiting_result`, `service_performed` | **Đã có** | Dự báo thời lượng là AI candidate; hành vi gom nhóm là rule. |
-| 16 | Trả kết quả riêng từng dịch vụ | Ops | Mỗi task `waiting_result → completed`; `service_completed`, `lab_result_ready` | **Đã có nhưng thủ công** | Phân tích bất thường là AI candidate rủi ro cao; kết quả phải có người chuyên môn xác nhận. |
-| 17 | Đi tiếp ngay sau khi đã thực hiện xong một phòng | Bệnh nhân | `selected_room_id` được xóa, gợi ý phòng còn lại | **Đã có** | Tối ưu thứ tự phòng là AI candidate. |
+| 14 | Phòng gọi số và xác nhận vào phòng | Nhân viên y tế (`ops`) / bác sĩ phụ trách | `patient_called`, `service_started` | **Đã có** | Không cần AI. |
+| 15 | Làm tất cả dịch vụ cùng phòng trong một lượt | Nhân viên y tế (`ops`) | Cả nhóm `in_progress → waiting_result`, `service_performed` | **Đã có** | Thời lượng thực tế là tín hiệu cho **US2**; gom nhóm là rule. |
+| 16 | Trả kết quả riêng từng dịch vụ | Nhân viên y tế (`ops`) | Mỗi task `waiting_result → completed`; `service_completed`, `lab_result_ready` | **Đã có nhưng thủ công** | TAT kết quả là tín hiệu cho **US2**; phân tích bất thường nằm ngoài phạm vi AI. |
+| 17 | Đi tiếp ngay sau khi đã thực hiện xong một phòng | Bệnh nhân | `selected_room_id` được xóa, gợi ý phòng còn lại | **Đã có** | **US2** tối ưu điểm đến kế tiếp. |
 | 18 | Đủ mọi kết quả mới mở tái khám | Backend | Follow-up `blocked → queued`, `care_task_ready` | **Đã có** | Không cần AI. |
-| 19 | Tái khám, xem kết quả, kết luận, kê đơn | Bác sĩ | `clinical_consultation_completed`, `prescription_issued` | **Đã có** dạng đơn giản | Hỗ trợ quyết định là AI lâm sàng, bắt buộc human-in-the-loop. |
-| 20 | Vào hàng nhà thuốc, gọi số, phát thuốc | Bệnh nhân / ops | Pharmacy task, `medicine_dispensed` | **Đã có** | ETA/nhân lực nhà thuốc là AI candidate vận hành. |
-| 21 | Đóng ca và rời viện | Backend/ops | Encounter `completed`, `checked_out` | **Đã có** | Không cần AI. |
+| 19 | Tái khám, xem kết quả, kết luận, kê đơn | Bác sĩ | `clinical_consultation_completed`, `prescription_issued` | **Đã có** dạng đơn giản | AI hỗ trợ chẩn đoán/kê đơn nằm ngoài phạm vi. |
+| 20 | Vào hàng nhà thuốc, gọi số, phát thuốc | Bệnh nhân / nhân viên y tế (`ops`) | Pharmacy task, `medicine_dispensed` | **Đã có** | Không thuộc ba US hiện tại. |
+| 21 | Đóng ca và rời viện | Backend/nhân viên y tế (`ops`) | Encounter `completed`, `checked_out` | **Đã có** | Không cần AI. |
 
 ### 5.2. Quy tắc gom dịch vụ theo điểm phục vụ
 
@@ -237,8 +238,8 @@ Loại task hiện có:
 | --- | --- | --- |
 | `consultation` | Khám lâm sàng ban đầu | Bác sĩ được phân công |
 | `followup` | Tái khám sau khi đủ kết quả | Cùng bác sĩ |
-| `lab` | Tên kỹ thuật nội bộ chung cho mọi dịch vụ cận lâm sàng, kể cả xét nghiệm, hình ảnh và thăm dò | Ops trong MVP |
-| `pharmacy` | Nhận thuốc | Ops trong MVP |
+| `lab` | Tên kỹ thuật nội bộ chung cho mọi dịch vụ cận lâm sàng, kể cả xét nghiệm, hình ảnh và thăm dò | Nhân viên y tế (`ops`) trong MVP |
+| `pharmacy` | Nhận thuốc | Nhân viên y tế (`ops`) trong MVP |
 
 ## 7. Vai trò và màn hình
 
@@ -261,7 +262,7 @@ Loại task hiện có:
 
 **Thiếu/giới hạn**:
 
-- Walk-in do ops tạo không sinh tài khoản/session cho người bệnh đó, nên người walk-in không thể tự mở patient view.
+- Walk-in do nhân viên y tế (role `ops`) tạo không sinh tài khoản/session cho người bệnh đó, nên người walk-in không thể tự mở patient view.
 - Không có hủy/đổi lịch, no-show thật, OTP, hồ sơ người thân hoặc định danh.
 - Không có input chọn chuyên khoa trên giao diện đặt lịch; API có trường specialty nhưng UI dùng mặc định.
 - Không có giờ gọi dự kiến tuyệt đối; mới có phút chờ và số lượt phía trước.
@@ -292,9 +293,9 @@ Loại task hiện có:
 - Không có cảnh báo tương tác thuốc, dị ứng, chống chỉ định hay phê duyệt kết quả.
 - Không có ảnh, PDF, DICOM hoặc xem phim chẩn đoán hình ảnh.
 
-### 7.3. Vận hành
+### 7.3. Nhân viên y tế
 
-Role `ops` hiện đại diện cho lễ tân, điều dưỡng, kỹ thuật viên cận lâm sàng và dược sĩ.
+Tên hiển thị chung là **Nhân viên y tế**. Role kỹ thuật `ops` hiện đại diện cho lễ tân, điều dưỡng, kỹ thuật viên cận lâm sàng và dược sĩ.
 
 **Đã có**:
 
@@ -310,7 +311,7 @@ Role `ops` hiện đại diện cho lễ tân, điều dưỡng, kỹ thuật vi
 
 **Thiếu/giới hạn**:
 
-- Ops UI chưa có nút xác nhận “đã đến” cho nhóm đang `queued`, dù API cho phép ops gọi endpoint `/arrive`.
+- UI nhân viên y tế chưa có nút xác nhận “đã đến” cho nhóm đang `queued`, dù API cho phép role `ops` gọi endpoint `/arrive`.
 - Không chọn điểm phục vụ/tab theo phòng; tất cả phòng cận lâm sàng nằm trong một danh sách.
 - Không có phân quyền chi tiết để kỹ thuật viên chỉ xem đúng phòng/ca trực của mình.
 - Kết quả hiện là một nút nhập chuỗi “trong giới hạn bình thường”, chưa dùng `result_schema_json`.
@@ -509,25 +510,25 @@ Event tổng hợp hiện dùng thêm một vocabulary khác như `encounter_reg
 
 ## 11. Dataset export hiện tại
 
-`GET /api/data/export.zip` chỉ cho role ops và tạo 15 CSV cùng một manifest JSON:
+`GET /api/data/export.zip` chỉ cho role kỹ thuật `ops` (Nhân viên y tế) và tạo 15 CSV cùng một manifest JSON:
 
-| File | Nội dung | Bài toán phù hợp |
+| File | Nội dung | Phạm vi sử dụng |
 | --- | --- | --- |
-| `patients.csv` | Nhân khẩu học + profile tổng hợp | segmentation, equity audit, no-show/revisit |
-| `staff.csv` | Nhân viên, chuyên môn, kinh nghiệm, kỹ năng | phân công, capacity modeling |
-| `shifts.csv` | Ca trực theo ngày/phòng | staffing và dự báo tải |
-| `appointments.csv` | Slot, kênh đặt, status, lead time | slot demand, cancel/no-show |
-| `encounters.csv` | Nguồn ca, priority, bác sĩ, thời lượng tổng | visit duration, outcome, routing cohort |
-| `vitals.csv` | Sinh hiệu và chất lượng đo | triage research; rủi ro cao |
-| `clinical.csv` | Triệu chứng, nhóm bệnh, chẩn đoán, outcome | NLP/clinical support; rủi ro cao |
-| `services.csv` | Task, catalog, thời lượng dịch vụ | service time, TAT |
-| `queues.csv` | Số chờ và timestamp queue | queue ETA, congestion |
-| `movements.csv` | Event thay đổi vị trí/phòng/tầng | route optimization |
-| `prescriptions.csv` | Thuốc, hướng dẫn, tái khám | medication/revisit analysis; rủi ro cao |
-| `operations.csv` | Tải, nhân lực, phòng, thiết bị, cao điểm | staffing, bottleneck, anomaly |
-| `feedback.csv` | Hài lòng và cảm nhận chờ | satisfaction prediction |
-| `events.csv` | Event raw tổng hợp | sequence mining, process mining |
-| `hospital_catalog.csv` | Service, room, specialty | dimension table/join catalog |
+| `patients.csv` | Nhân khẩu học + profile tổng hợp | Chỉ lấy trường tối thiểu cần cho US1/US2 và fairness audit. |
+| `staff.csv` | Nhân viên, chuyên môn, kinh nghiệm, kỹ năng | US2: tập bác sĩ/phòng hợp lệ; US3: capacity tổng hợp. |
+| `shifts.csv` | Ca trực theo ngày/phòng | US2 và US3. |
+| `appointments.csv` | Slot, kênh đặt, status, lead time | US1; tổng nhu cầu đầu vào cho US3. |
+| `encounters.csv` | Nguồn ca, priority, bác sĩ, thời lượng tổng | US1/US2/US3 ở mức đợt khám. |
+| `vitals.csv` | Sinh hiệu và chất lượng đo | Dữ liệu nghiệp vụ; không dùng cho ba US mặc định. |
+| `clinical.csv` | Triệu chứng, nhóm bệnh, chẩn đoán, outcome | Audit hồ sơ; không dùng để làm AI lâm sàng. |
+| `services.csv` | Task, catalog, thời lượng dịch vụ | US2: ETA/TAT; US3: volume dịch vụ. |
+| `queues.csv` | Số chờ và timestamp queue | US2. |
+| `movements.csv` | Event thay đổi vị trí/phòng/tầng | US2. |
+| `prescriptions.csv` | Thuốc, hướng dẫn, tái khám | Nghiệp vụ/audit; ngoài phạm vi AI. |
+| `operations.csv` | Tải, nhân lực, phòng, thiết bị, cao điểm | US2 và US3. |
+| `feedback.csv` | Hài lòng và cảm nhận chờ | Đánh giá UX, không phải model riêng trong phạm vi hiện tại. |
+| `events.csv` | Event raw tổng hợp | Process mining và tạo label cho US1/US2/US3. |
+| `hospital_catalog.csv` | Service, room, specialty | Dimension table cho US2/US3. |
 | `dataset_manifest.json` | Version, synthetic flag, thời điểm tạo, row count | lineage và kiểm tra gói |
 
 Lưu ý kỹ thuật cần sửa trước khi coi đây là data contract ổn định:
@@ -590,8 +591,8 @@ flowchart LR
 - CORS mặc định chỉ cho localhost Vite và gửi credential.
 - Patient chỉ xem encounter của `patient_id` liên kết.
 - Doctor chỉ xem encounter được gán cho mình.
-- Ops xem toàn bộ ca đang hoạt động.
-- Doctor chỉ xử lý hàng khám của mình; ops xử lý lab/pharmacy.
+- Nhân viên y tế (role `ops`) xem toàn bộ ca đang hoạt động.
+- Doctor chỉ xử lý hàng khám của mình; nhân viên y tế (`ops`) xử lý lab/pharmacy.
 
 Giới hạn production: chưa có CSRF token, rate limit, lockout, password reset, MFA, refresh/session rotation, audit đăng nhập hoặc RBAC theo khoa/phòng/ca trực. Hàm seed vẫn có thể tạo ba tài khoản/mật khẩu demo khi bảng `users` rỗng, nên bản build hiện tại tuyệt đối không được đưa thẳng lên Internet. Các user synthetic khác có password marker `mock` không đúng định dạng scrypt; nếu cố đăng nhập bằng email đó, hàm kiểm tra hash có thể lỗi thay vì trả 401.
 
@@ -600,7 +601,7 @@ Giới hạn production: chưa có CSRF token, rate limit, lockout, password res
 **Điều phối bác sĩ**:
 
 1. Lọc bác sĩ đúng chuyên khoa.
-2. Nếu ops không chọn, chọn người có ít encounter đang hoạt động nhất.
+2. Nếu nhân viên y tế không chọn, chọn người có ít encounter đang hoạt động nhất.
 3. Mặc định phòng khám `CL-201` nếu không truyền `room_id`.
 
 **Gợi ý phòng**:
@@ -622,7 +623,7 @@ Việc cấp số hiện lấy `MAX(queue_number) + 1` trong SQLite nhưng chưa
 
 - Khi client kết nối, cursor bắt đầu từ event ID lớn nhất lúc đó.
 - Mỗi 2 giây backend query event mới.
-- Ops nhận mọi event mới.
+- Nhân viên y tế (`ops`) nhận mọi event mới.
 - Patient chỉ nhận event của encounter thuộc patient.
 - Doctor chỉ nhận event của encounter được gán cho mình.
 - Stream gửi keep-alive nếu chưa có event.
@@ -641,27 +642,27 @@ Giới hạn: không replay event cũ qua `Last-Event-ID`, không broker, mỗi 
 | `GET /api/service-catalog` | Doctor | Catalog chỉ định. |
 | `GET /api/appointments/suggestions` | Patient | Ba slot mock ngày mai. |
 | `POST /api/appointments` | Patient | Tạo appointment + encounter. |
-| `POST /api/encounters/walk-in` | Ops | Tạo patient + encounter walk-in. |
-| `GET /api/encounters/{id}` | Chủ ca/ops | Hồ sơ đầy đủ, task, group, record, prescription. |
+| `POST /api/encounters/walk-in` | Nhân viên y tế (`ops`) | Tạo patient + encounter walk-in. |
+| `GET /api/encounters/{id}` | Chủ ca/nhân viên y tế (`ops`) | Hồ sơ đầy đủ, task, group, record, prescription. |
 | `GET /api/patient/dashboard` | Patient | Encounter đang hoạt động và hành trình. |
-| `POST /api/encounters/{id}/check-in` | Chủ ca/ops | Ghi đã đến viện. |
-| `POST /api/encounters/{id}/pay` | Chủ ca/ops | Ghi thanh toán mock. |
-| `POST /api/encounters/{id}/assign` | Ops | Gán bác sĩ/phòng và tạo khám ban đầu. |
+| `POST /api/encounters/{id}/check-in` | Chủ ca/nhân viên y tế (`ops`) | Ghi đã đến viện. |
+| `POST /api/encounters/{id}/pay` | Chủ ca/nhân viên y tế (`ops`) | Ghi thanh toán mock. |
+| `POST /api/encounters/{id}/assign` | Nhân viên y tế (`ops`) | Gán bác sĩ/phòng và tạo khám ban đầu. |
 | `POST /api/encounters/{id}/route-selection` | Patient | Chọn phòng + vào queue nhóm. |
-| `POST /api/care-tasks/{id}/arrive` | Chủ ca/ops | Vào queue trực tiếp. |
-| `POST /api/care-tasks/{id}/call` | Doctor/ops phụ trách | Gọi đúng đầu hàng. |
-| `POST /api/care-tasks/{id}/start` | Doctor/ops phụ trách | Xác nhận vào phòng. |
-| `POST /api/care-tasks/{id}/miss` | Doctor/ops phụ trách | Xử lý vắng. |
-| `POST /api/care-tasks/{id}/perform` | Ops | Hoàn tất lượt cận lâm sàng theo nhóm. |
-| `POST /api/care-tasks/{id}/result` | Ops | Trả kết quả riêng. |
-| `POST /api/care-tasks/{id}/complete` | Ops | Hoàn tất nhà thuốc và encounter. |
+| `POST /api/care-tasks/{id}/arrive` | Chủ ca/nhân viên y tế (`ops`) | Vào queue trực tiếp. |
+| `POST /api/care-tasks/{id}/call` | Doctor/nhân viên y tế (`ops`) phụ trách | Gọi đúng đầu hàng. |
+| `POST /api/care-tasks/{id}/start` | Doctor/nhân viên y tế (`ops`) phụ trách | Xác nhận vào phòng. |
+| `POST /api/care-tasks/{id}/miss` | Doctor/nhân viên y tế (`ops`) phụ trách | Xử lý vắng. |
+| `POST /api/care-tasks/{id}/perform` | Nhân viên y tế (`ops`) | Hoàn tất lượt cận lâm sàng theo nhóm. |
+| `POST /api/care-tasks/{id}/result` | Nhân viên y tế (`ops`) | Trả kết quả riêng. |
+| `POST /api/care-tasks/{id}/complete` | Nhân viên y tế (`ops`) | Hoàn tất nhà thuốc và encounter. |
 | `GET /api/doctor/dashboard` | Doctor | Hàng khám được gán. |
 | `POST /api/encounters/{id}/clinical` | Doctor phụ trách | Lưu khám/chỉ định/kết luận/đơn. |
-| `GET /api/ops/dashboard` | Ops | Ca, lab, pharmacy, doctors, rooms. |
-| `GET /api/encounters/{id}/events` | Chủ ca/ops | Timeline đầy đủ. |
+| `GET /api/ops/dashboard` | Nhân viên y tế (`ops`) | Ca, lab, pharmacy, doctors, rooms. |
+| `GET /api/encounters/{id}/events` | Chủ ca/nhân viên y tế (`ops`) | Timeline đầy đủ. |
 | `GET /api/events/stream` | Auth | SSE theo role. |
-| `GET /api/events/export.csv` | Ops | CSV event chung. |
-| `GET /api/data/export.zip` | Ops | Dataset tổng hợp. |
+| `GET /api/events/export.csv` | Nhân viên y tế (`ops`) | CSV event chung. |
+| `GET /api/data/export.zip` | Nhân viên y tế (`ops`) | Dataset tổng hợp. |
 
 ## 13. Kiến trúc frontend hiện tại
 
@@ -702,7 +703,7 @@ Frontend hiện là single-page conditional render theo `user.role`, không có 
 | --- | --- | --- |
 | Patient | Có | 5 giây |
 | Doctor | Có | 15 giây |
-| Ops | Có | 15 giây |
+| Nhân viên y tế (`ops`) | Có | 15 giây |
 
 Patient toast khi ID event gần nhất thay đổi. SSE không phát âm thanh/TTS. Khi trang đóng, không có notification hệ điều hành.
 
@@ -712,7 +713,7 @@ Polling và SSE hiện đều gọi refresh toàn view, có thể tạo request 
 
 - Desktop: header sticky, sidebar 14rem, content grid.
 - Mobile dưới 800px: ẩn sidebar, chuyển grid về một cột, thêm bottom navigation.
-- Bảng ops có horizontal scroll.
+- Bảng nhân viên y tế có horizontal scroll.
 - Có label, aria-label cho navigation và nút logout; nút chọn dịch vụ dùng `aria-pressed`.
 - Chưa có kiểm thử tự động accessibility, keyboard-only, screen reader hoặc contrast.
 - `frontend/index.html` hiện còn `lang="en"` và title mặc định `frontend`; cần đổi sang `lang="vi"`, tên sản phẩm và metadata tiếng Việt.
@@ -730,59 +731,80 @@ Không có SVG floor plan, route line, vị trí hiện tại hay highlight phò
 
 CSS vẫn còn selector/animation bản đồ như `.hospital-map`, `.route-line`, `.map-room` nhưng component hiện không render chúng. Đây là dead CSS, không phải bằng chứng tính năng bản đồ đã tồn tại. `frontend/README.md` cũng vẫn là boilerplate Vite, chưa mô tả cách chạy hoặc kiến trúc dự án.
 
-## 14. Các bài toán AI nên và không nên làm
+## 14. Ba use case AI đã chốt
 
-### 14.1. Nguyên tắc
+### 14.1. Phạm vi và thứ tự ưu tiên
 
-Core workflow không cần AI để chạy. Queue, dependency, gom phòng, phân quyền và audit phải là rule xác định, có thể kiểm thử. AI chỉ nên thay thế phần dự báo/xếp hạng khi nó đo được tốt hơn heuristic và có fallback.
+AI của dự án chỉ tập trung vào ba use case, theo thứ tự bắt buộc:
 
-Chia AI thành hai lớp:
+1. **US2 — tối ưu lộ trình khám**: ưu tiên cao nhất.
+2. **US1 — gợi ý thời gian đặt lịch**: thực hiện sau US2.
+3. **US3 — dự báo nhu cầu bệnh nhân, vật tư và thiết bị**: chỉ thực hiện nếu còn thời gian.
 
-- **Vận hành, rủi ro thấp hơn**: slot, no-show, ETA, routing, staffing, bottleneck.
-- **Lâm sàng, rủi ro cao**: triage, chỉ định, chẩn đoán, bất thường, thuốc. Chỉ làm hỗ trợ, có bác sĩ chịu trách nhiệm và đánh giá an toàn nghiêm ngặt.
+Queue, dependency, điều kiện chuẩn bị, gom dịch vụ theo điểm phục vụ, quyền truy cập và audit vẫn là rule xác định. AI chỉ dự báo hoặc xếp hạng trong tập hợp lựa chọn hợp lệ và luôn có heuristic fallback. Dự án không làm AI chẩn đoán, gợi ý chỉ định xét nghiệm, đọc kết quả, kê đơn hoặc triage lâm sàng.
 
-### 14.2. Ma trận bài toán AI
+### 14.2. US2 — gợi ý bác sĩ và tối ưu lộ trình khám
 
-| Bài toán | Output/label | Feature cần | Dữ liệu hiện có | Mức sẵn sàng | Cách dùng an toàn |
-| --- | --- | --- | --- | --- | --- |
-| Dự báo tải slot | lượt đến thật theo slot | giờ/ngày, chuyên khoa, mùa, kênh, lịch sử tải, no-show | appointment + encounter | Trung bình, hiện chủ yếu synthetic | Xếp hạng slot; luôn cho bệnh nhân tự chọn. |
-| Dự báo no-show | đến/không đến | lead time, kênh, lịch sử no-show, khoảng cách, giờ/ngày | Có field tổng hợp | Thấp | Nhắc lịch/overbooking có giới hạn; audit fairness. |
-| Queue ETA | p50/p90 phút từ arrive đến call | queue ahead, service mix, staff active, priority, room, giờ | Live timestamp có; synthetic task timestamp chưa đủ | Trung bình thấp | Hiển thị khoảng/range, không hứa một giờ tuyệt đối. |
-| Dự báo thời lượng dịch vụ | service minutes | service code, nhân viên, thiết bị, patient mobility, giờ | Catalog + một phần timestamp | Trung bình thấp | Dùng cho ETA/capacity, không thay quy trình chuyên môn. |
-| Gợi ý phòng tiếp theo | thứ tự phòng tối thiểu tổng thời gian | ETA từng phòng, travel graph, preparation/dependency constraints, result deadlines | Room/floor/queue có; graph thật chưa có | Trung bình cho heuristic, thấp cho ML | Lọc bằng constraint cứng trước, sau đó mới rank; giải thích score, cho override, fallback heuristic. |
-| Điều phối bác sĩ | doctor/room assignment | specialty, skills, shift, load, urgency, continuity | Staff/shift/load có nhưng chưa nối live | Thấp | Constraint cứng trước, AI chỉ rank trong tập hợp hợp lệ. |
-| Dự báo TAT kết quả | phút performed → result ready | service, lab load, analyzer, shift, abnormal/repeat | Catalog + result times một phần | Trung bình thấp | Dùng để hẹn quay lại; hiển thị khoảng, không chặn kết quả sớm. |
-| Phát hiện bottleneck | room/time window có rủi ro ùn | queue, staff, equipment, arrival rate | Operations/event có synthetic | Trung bình thấp | Cảnh báo vận hành, không tự chuyển người bệnh ngoài rule. |
-| Dự báo tải nhà thuốc | queue/service time | số prescription, số dòng thuốc, staff, giờ | Pharmacy task còn đơn giản | Thấp | Điều phối quầy/ca. |
-| Dự báo hài lòng | satisfaction/complaint | actual/perceived wait, moves, explanations, outcome | Feedback synthetic | Thấp | Dùng cải tiến quy trình, không dùng hạn chế quyền lợi. |
-| Triage nguy cơ | acuity/adverse event | symptoms, vitals, age, history, outcome | Vitals/clinical synthetic | Chưa sẵn sàng | Chỉ hỗ trợ điều dưỡng/bác sĩ; cần dữ liệu thật, protocol và validation. |
-| Gợi ý chỉ định | test set | symptoms, findings, guideline, final diagnosis | Template synthetic gây leakage | Không sẵn sàng | Không tự đặt/hủy chỉ định; bác sĩ phê duyệt và giải thích. |
-| Phát hiện kết quả bất thường | flag/priority | giá trị, unit, reference range, tuổi/giới | Schema + flag mock, chưa có value distribution | Không sẵn sàng | Rule reference range trước; AI chỉ hỗ trợ pattern phức tạp. |
-| Hỗ trợ chẩn đoán | differential diagnosis | hồ sơ đầy đủ, kết quả, images, outcomes | Không đủ | Không sẵn sàng | Human-in-the-loop, external validation, audit và intended use rõ. |
-| Kiểm tra đơn thuốc | tương tác/chống chỉ định | drug code, dose, allergy, renal/hepatic, guideline | Text thuốc đơn giản | Không sẵn sàng | Dùng drug knowledge/rule chuẩn trước; không dùng LLM tự do để kê đơn. |
-| Data quality/anomaly | bản ghi bất thường/thiếu | schema, timestamps, distributions, provenance | Có nhiều event/table | Khá phù hợp | Bắt đầu bằng rule; ML chỉ khi rule không đủ. |
+**Mục tiêu**: giảm tổng thời gian từ khi người bệnh đến viện đến khi hoàn tất cận lâm sàng, đủ kết quả và quay lại bác sĩ khám lượt cuối.
 
-### 14.3. Thứ tự AI khuyến nghị
+US2 gồm hai thời điểm ra quyết định:
 
-1. **Queue ETA** và **TAT kết quả**: gần trực tiếp mục tiêu giảm chờ, dễ đo bằng timestamp.
-2. **Gợi ý điểm đến**: kết hợp hai dự báo trên với graph di chuyển; vẫn cho override.
-3. **Slot/no-show**: cần thêm dữ liệu đặt–đến–hủy chính xác.
-4. **Staffing/bottleneck**: cần nối shift và phòng với vận hành live.
-5. Chỉ sau khi governance đầy đủ mới xem xét AI lâm sàng.
+1. **Trước khám lâm sàng**: lọc cứng theo chuyên khoa, lịch làm việc, quyền khám và điều kiện phù hợp; sau đó xếp hạng các bác sĩ hợp lệ theo thời gian chờ dự kiến, tải hiện tại, tính liên tục điều trị và ưu tiên thời gian của người bệnh. AI không tự suy luận chẩn đoán hay chuyển chuyên khoa.
+2. **Sau khi bác sĩ chỉ định**: backend gom dịch vụ tương thích theo điểm phục vụ; hệ thống xếp hạng phòng tiếp theo dựa trên thời gian di chuyển, thời gian chờ, thời lượng thực hiện, thời gian trả kết quả, dependency và điều kiện chuẩn bị. Sau mỗi lượt hoàn tất, lộ trình được tính lại từ trạng thái mới nhất.
 
-### 14.4. Baseline trước AI
+| Thành phần | Nội dung |
+| --- | --- |
+| Output | Danh sách bác sĩ/phòng đã xếp hạng; ETA p50/p90; thời gian dự kiến đủ kết quả và quay lại bác sĩ; lý do gợi ý. |
+| Feature chính | Chuyên khoa và ca trực; queue snapshot; loại dịch vụ; thời lượng thực tế; TAT kết quả; vị trí/tầng/khu; dependency; chuẩn bị; mức ưu tiên; hạn chế di chuyển; thời điểm dự đoán. |
+| Label | Thời gian chờ, thời gian phục vụ, TAT kết quả, tổng thời gian hoàn tất, số lần đổi lộ trình, phòng người bệnh chọn và việc có làm theo gợi ý hay không. |
+| Baseline hiện tại | Bác sĩ có ít ca hoạt động nhất; phòng có `queue_wait + travel` nhỏ nhất. |
+| Dữ liệu hiện có | Task/event, queue, room/floor, catalog, staff/shift và route selection; phần lớn lịch sử là synthetic. |
+| Còn thiếu | Sơ đồ node–edge thật, queue snapshot tại prediction time, ca trực live, thiết bị/downtime, duration phân phối thật, điều kiện chuẩn bị có cấu trúc và kết quả đúng TAT. |
+| Metric chính | Giảm tổng thời gian ca khám và thời gian chờ; tỷ lệ hoàn tất trước giờ dự kiến; sai số ETA; tỷ lệ chấp nhận gợi ý; không làm tăng chờ ở subgroup. |
 
-Mỗi bài toán phải có baseline không AI:
+Ràng buộc an toàn: bác sĩ là người duy nhất quyết định dịch vụ cần làm; người bệnh được chọn phòng khác trong danh sách hợp lệ; AI không được chuyển dịch vụ sang phòng không tương thích hoặc bỏ qua dependency/chuẩn bị.
 
-- ETA: trung bình/median theo phòng–dịch vụ–khung giờ.
-- Routing: `queue_wait + travel` hiện tại.
-- No-show: tần suất theo lead time/kênh.
-- Staffing: rule theo tỷ lệ người chờ/nhân viên.
-- Bất thường xét nghiệm: reference range có version.
+### 14.3. US1 — gợi ý thời gian đặt lịch
 
-Chỉ đưa model vào khi cải thiện metric offline, không làm xấu subgroup và có monitoring sau triển khai.
+**Mục tiêu**: đề xuất khung giờ vừa nằm trong khoảng thời gian người bệnh có thể đi khám, vừa giảm thời gian chờ và phân tán tải cho bệnh viện.
 
-## 15. Data contract nên thu thập cho AI thật
+| Thành phần | Nội dung |
+| --- | --- |
+| Output | Top khung giờ phù hợp; thời gian chờ p50/p90; tải dự kiến; lý do như “ít chờ hơn” hoặc “phù hợp khoảng 08:00–10:00”. |
+| Feature chính | Khoảng thời gian người bệnh chấp nhận; chuyên khoa/bác sĩ; lịch và công suất; số lịch đã đặt; lịch sử đến/hủy/no-show; walk-in theo giờ; ngày trong tuần, mùa và ngày lễ. |
+| Label | Slot được chọn, đến đúng lịch hay không, thời gian chờ thực tế, tổng thời gian khám và tải tại thời điểm phục vụ. |
+| Baseline hiện tại | Xếp slot theo số appointment đã đặt; nhãn “AI gợi ý (mock)”. |
+| Dữ liệu hiện có | Appointment, thời điểm đặt, kênh, trạng thái, encounter và event check-in; chủ yếu synthetic. |
+| Còn thiếu | Input thời gian thuận tiện của người bệnh, capacity thật theo bác sĩ/phòng, dữ liệu hủy/no-show đủ dài, lịch nghỉ/ngày lễ và walk-in thực tế. |
+| Metric chính | Giảm thời gian chờ; giảm chênh lệch tải giữa các slot; tỷ lệ người bệnh chọn gợi ý; no-show không tăng. |
+
+Người bệnh luôn được xem các slot khác và tự quyết định. Không dùng đặc điểm nhạy cảm để giảm quyền tiếp cận lịch khám.
+
+### 14.4. US3 — dự báo nhu cầu bệnh nhân, vật tư và thiết bị
+
+**Mục tiêu**: dự báo số lượt khám và số lượt dịch vụ theo thời gian để bệnh viện chuẩn bị đủ vật tư, thiết bị và năng lực phục vụ.
+
+| Thành phần | Nội dung |
+| --- | --- |
+| Output | Dự báo p50/p90 số bệnh nhân theo ngày/giờ/chuyên khoa; số lượt từng dịch vụ; lượng vật tư cần; tải và nguy cơ thiếu công suất thiết bị. |
+| Feature chính | Appointment/walk-in; lịch sử service code; mùa/ngày lễ; ca trực; công suất và downtime thiết bị; định mức vật tư theo dịch vụ; tồn kho, lô/hạn dùng, lead time nhập và hao hụt. |
+| Label | Số lượt thực tế; lượng xuất dùng; stockout; vật tư hết hạn/hao hụt; số giờ thiết bị hoạt động/dừng; ca bị hoãn vì thiếu nguồn lực. |
+| Baseline | Moving average theo ngày trong tuần và chuyên khoa; định mức vật tư × số lượt dự báo; ngưỡng công suất thiết bị. |
+| Dữ liệu hiện có | Encounter/service tổng hợp, staff shift và operational snapshot synthetic. |
+| Còn thiếu | Bảng tồn kho và giao dịch nhập–xuất–điều chỉnh, mapping dịch vụ–vật tư, equipment registry chuẩn, downtime/bảo trì/calibration và lead time nhà cung cấp. |
+| Metric chính | Sai số forecast theo horizon; tỷ lệ stockout; vật tư hết hạn/hao hụt; số ca hoãn; mức sử dụng thiết bị. |
+
+US3 chưa nên dự báo lượng vật tư khi chưa có mapping dịch vụ–vật tư và giao dịch kho thật; ở MVP chỉ nên dự báo số lượt bệnh nhân/dịch vụ.
+
+### 14.5. Lộ trình triển khai AI
+
+1. **Phase 1 — US2**: chuẩn hóa timestamp và queue snapshot, giữ heuristic hiện tại làm baseline, dự báo ETA/TAT, rồi mới xếp hạng bác sĩ và chuỗi điểm đến.
+2. **Phase 2 — US1**: bổ sung preference của người bệnh và capacity thật, sau đó xếp hạng slot dựa trên wait/load prediction.
+3. **Phase 3 — US3 nếu còn thời gian**: trước hết forecast lượt bệnh nhân/dịch vụ; chỉ mở rộng sang vật tư/thiết bị sau khi có inventory/equipment data contract.
+
+Chỉ đưa model vào khi tốt hơn baseline trên dữ liệu theo thời gian, có metric theo subgroup, có giám sát drift và có thể quay lại heuristic ngay khi model lỗi.
+
+## 15. Data contract cho US1, US2 và US3
 
 ### 15.1. Định danh và lineage
 
@@ -808,13 +830,10 @@ Không suy duration từ event thiếu hoặc timestamp server/client lẫn lộ
 
 ### 15.3. Người bệnh
 
-- Tuổi tại thời điểm khám thay vì chỉ ngày sinh raw.
-- Giới tính sinh học và các trường cần thiết cho reference range, nếu có mục đích rõ.
-- Khu vực cư trú ở mức đủ cho logistics, không giữ địa chỉ chi tiết trong training set.
-- Khoảng cách/ước lượng thời gian đến viện.
-- Hỗ trợ di chuyển, ngôn ngữ, người đi cùng.
-- Lịch sử appointment/no-show, visit và queue abandonment.
-- Bệnh nền, dị ứng, thuốc hiện tại với mã chuẩn; chỉ thu khi cần cho bài toán.
+- **US1**: khoảng ngày/giờ có thể đi khám, chuyên khoa/bác sĩ mong muốn, khoảng cách hoặc thời gian đến viện, lịch sử appointment/hủy/no-show.
+- **US2**: hạn chế di chuyển, nhu cầu hỗ trợ, ngôn ngữ/người đi cùng và preference về bác sĩ/điểm đến.
+- Chỉ dùng nhóm tuổi hoặc priority khi có chính sách nghiệp vụ rõ; không mặc định đưa bệnh án, bệnh nền, dị ứng hay thuốc vào feature của ba US.
+- Không giữ tên, số điện thoại, địa chỉ chi tiết hoặc patient ID trực tiếp trong training set.
 
 ### 15.4. Nhân viên
 
@@ -822,7 +841,8 @@ Không suy duration từ event thiếu hoặc timestamp server/client lẫn lộ
 - Role, khoa, chuyên khoa chính/phụ, phạm vi hành nghề, kỹ năng/kỹ thuật được phép.
 - Ca trực, phòng, giờ vào/ra thực tế, nghỉ giữa ca.
 - Workload đồng thời, số task hoàn tất, service duration.
-- Không dùng model để chấm điểm cá nhân nếu chưa có mục đích, quy trình khiếu nại và kiểm soát bias.
+- **US1/US2** dùng capacity và availability, không dùng model để chấm điểm chất lượng cá nhân.
+- **US3** dùng tổng năng lực theo ca/phòng; không xuất forecast đánh giá riêng từng nhân viên.
 
 ### 15.5. Phòng, thiết bị và dịch vụ
 
@@ -830,6 +850,7 @@ Không suy duration từ event thiếu hoặc timestamp server/client lẫn lộ
 - Mã service chuẩn, phiên bản catalog, preparation, duration target, TAT target.
 - Máy/thiết bị, trạng thái, downtime, calibration/repeat.
 - Capacity theo ca, số quầy/máy/phòng đang hoạt động.
+- **US3** cần thêm mapping `service_code → material_code + quantity`, danh mục vật tư/đơn vị, tồn theo lô–hạn dùng, giao dịch nhập/xuất/điều chỉnh/hủy, safety stock và lead time nhà cung cấp.
 
 ### 15.6. Queue snapshot
 
@@ -843,38 +864,30 @@ Tại thời điểm recommend/select/arrive/call cần lưu:
 - Estimated wait tại thời điểm đó và actual wait sau này.
 - Phiên bản thuật toán/model, feature snapshot và confidence.
 
-### 15.7. Lâm sàng
+### 15.7. Dữ liệu lấy từ luồng khám nhưng không làm AI lâm sàng
 
-- Chief complaint, mã triệu chứng, onset, severity.
-- Vitals với unit, method, device, quality flag.
-- Chẩn đoán sơ bộ/cuối với coding system và version.
-- Chỉ định, kết quả có value/unit/reference range/abnormal flag/status/validator.
-- Thuốc có mã, active ingredient, dose, unit, route, frequency, duration.
-- Outcome và follow-up xác thực.
-
-Text tự do vẫn cần giữ cho audit/NLP, nhưng phải có trường có cấu trúc song song.
+- **US2** chỉ cần chuyên khoa/bác sĩ hợp lệ, service code do bác sĩ đã chỉ định, priority đã được xác nhận, điều kiện chuẩn bị, dependency và trạng thái kết quả.
+- **US3** dùng số lượt service code để dự báo nhu cầu, không dùng nội dung chẩn đoán để đề xuất điều trị.
+- Triệu chứng, chẩn đoán, kết quả chi tiết và đơn thuốc vẫn thuộc hồ sơ nghiệp vụ/audit nhưng mặc định không đi vào feature store của ba US.
+- Nếu sau này muốn dùng dữ liệu lâm sàng cho mục đích khác, phải mở một phạm vi, đánh giá pháp lý và validation riêng; không gộp vào roadmap hiện tại.
 
 ### 15.8. Nhãn
 
-| Bài toán | Nhãn nên dùng |
+| Use case | Nhãn nên dùng |
 | --- | --- |
-| Queue ETA | `called_at - arrived_at` |
-| Service time | `performed_at/completed_at - started_at` theo loại dịch vụ |
-| Result TAT | `released_at - performed_at/sample_collected_at` |
-| Visit duration | `checked_out_at - checkin_at` |
-| No-show | appointment hết cửa sổ mà không check-in, có policy rõ |
-| Route quality | tổng wait + travel thực từ lúc chọn đến khi hoàn tất mọi điểm |
-| Satisfaction | survey có thời điểm và response rate |
-| Revisit | encounter mới trong cửa sổ đã định, phân biệt planned/unplanned |
+| **US1** | Slot được chọn; check-in/no-show; `called_at - checkin_at`; tải phòng/bác sĩ lúc phục vụ. |
+| **US2** | Queue wait, service time, result TAT, travel time, thời điểm đủ kết quả, thời điểm quay lại bác sĩ, tổng visit duration và việc chấp nhận/override gợi ý. |
+| **US3** | Lượt encounter/service theo horizon; lượng vật tư xuất dùng/hao hụt/stockout; equipment utilization/downtime và ca hoãn do thiếu nguồn lực. |
 
 ### 15.9. Tránh data leakage
 
 - Feature chỉ được chứa dữ liệu đã biết tại `prediction_time`.
-- Không dùng `completed_at`, kết quả cuối hoặc chẩn đoán cuối để dự báo quyết định xảy ra trước đó.
+- Không dùng `completed_at`, kết quả cuối, tồn kho tương lai hoặc tổng tải cuối ngày để dự báo quyết định xảy ra trước đó.
 - Split theo thời gian và theo patient; không để cùng patient/template lọt cả train và test.
 - Fit scaler/encoder chỉ trên train.
 - Với routing, không dùng queue wait thực tế tương lai làm feature; chỉ dùng snapshot lúc recommend.
-- Giữ một bệnh viện hoặc giai đoạn hoàn toàn ngoài train để external/temporal validation.
+- Với US3, không dùng giao dịch nhập kho phát sinh sau horizon forecast làm feature.
+- Giữ một giai đoạn hoàn toàn ngoài train để temporal validation; nếu mở rộng nhiều cơ sở thì giữ thêm một bệnh viện ngoài train.
 
 ## 16. Quản trị, bảo mật và AI safety
 
@@ -905,8 +918,8 @@ Hồ sơ bệnh án điện tử cần tham chiếu Thông tư 13/2025/TT-BYT v�
 
 1. Cho phép bác sĩ kết luận/kê đơn ngay ở khám ban đầu khi không cần cận lâm sàng.
 2. Điều phối đúng phòng khám theo chuyên khoa thay vì mặc định mọi ca vào `CL-201`.
-3. Lọc bác sĩ đúng chuyên khoa trên ops UI.
-4. Thêm thao tác ops xác nhận người bệnh đã đến cho nhóm `queued`.
+3. Lọc bác sĩ đúng chuyên khoa trên UI nhân viên y tế.
+4. Thêm thao tác để nhân viên y tế xác nhận người bệnh đã đến cho nhóm `queued`.
 5. Dùng form kết quả theo `result_schema_json` và cho abnormal flag; không hard-code kết quả bình thường.
 6. Thay ngày tái khám hard-code bằng input.
 7. Đồng bộ event taxonomy live/synthetic và version seed/manifest.
@@ -916,8 +929,8 @@ Hồ sơ bệnh án điện tử cần tham chiếu Thông tư 13/2025/TT-BYT v�
 
 1. Tạo cơ chế để người walk-in nhận session/link/QR hoặc mã truy cập hành trình.
 2. Thêm triage/sinh hiệu live trước điều phối, có priority policy rõ.
-3. Tách điểm phục vụ ops theo phòng và giới hạn theo ca trực.
-4. Tự sinh kết quả nền trong demo theo `result_turnaround_min`, nhưng vẫn cho ops nhập tay.
+3. Tách điểm phục vụ của nhân viên y tế theo phòng và giới hạn theo ca trực.
+4. Tự sinh kết quả nền trong demo theo `result_turnaround_min`, nhưng vẫn cho nhân viên y tế nhập tay.
 5. Thêm expected return time và progress “x/y kết quả”.
 6. Thêm sơ đồ SVG bốn tầng hoặc graph node–edge, highlight điểm hiện tại/tiếp theo.
 7. Chuẩn hóa prescription và diagnosis ở mức vừa đủ.
@@ -926,12 +939,12 @@ Hồ sơ bệnh án điện tử cần tham chiếu Thông tư 13/2025/TT-BYT v�
 ### 17.3. P2 — chuẩn bị pilot/AI
 
 1. Data dictionary, schema version, timezone, enum và unit.
-2. Ghi feature snapshot tại thời điểm recommendation.
-3. Nối staff shift, equipment và queue snapshot vào live flow.
-4. De-identification/export policy; loại tên/số điện thoại khỏi dataset.
-5. Baseline analytics và dashboard chất lượng dữ liệu.
-6. Tách API/router/service chỉ khi đội ngũ hoặc phạm vi thực sự lớn hơn.
-7. Chuyển SQLite/SSE polling sang hạ tầng phù hợp chỉ khi concurrency đo được vượt trần MVP.
+2. **US2**: ghi feature snapshot tại lúc gợi ý/chọn/đến/gọi; bổ sung graph di chuyển, staff shift, equipment và queue snapshot live.
+3. **US1**: bổ sung khoảng thời gian thuận tiện của người bệnh, capacity slot và lifecycle hủy/no-show/late-arrival.
+4. **US3**: chỉ sau US2 và US1, bổ sung mapping dịch vụ–vật tư, inventory transaction, equipment registry và downtime.
+5. De-identification/export policy; loại tên/số điện thoại khỏi dataset.
+6. Baseline và dashboard chất lượng dữ liệu theo đúng thứ tự US2 → US1 → US3.
+7. Tách API/router/service hoặc thay SQLite/SSE chỉ khi phạm vi/concurrency đo được thực sự vượt trần MVP.
 
 ### 17.4. Rủi ro kỹ thuật phải đóng trước khi chứa dữ liệu thật
 
@@ -968,7 +981,7 @@ Repository hiện có 10 backend tests, bao phủ:
 
 Kết quả kiểm chứng ngày 18/07/2026:
 
-- Chạy pytest theo cấu hình mặc định: **10 passed**, kèm 21 warning về API startup FastAPI/Starlette đã deprecated.
+- Chạy pytest theo cấu hình mặc định: **10 passed**; 21 warning từ API startup FastAPI/Starlette đã deprecated. Lần kiểm chứng gần nhất có thêm một `PytestCacheWarning` do quyền ghi `.pytest_cache`, không ảnh hưởng kết quả test.
 - Nếu ép `SMART_HOSPITAL_SEED_HISTORY=0` cho toàn suite: **9 passed, 1 failed** ở `test_complete_outpatient_queue_flow`, vì ZIP được gắn `synthetic_only=true` nhưng ca vừa tạo bằng tài khoản demo không được coi là synthetic, làm `events.csv` bằng 0. Cấu hình mặc định có 500 ca seed nên che khuất bất nhất này. Cần chốt rõ demo live có phải synthetic hay không và sửa test/export theo cùng một contract.
 - Frontend lint exit 0 với 3 warning Fast Refresh trong component UI; production build exit 0.
 
@@ -984,9 +997,8 @@ Các câu hỏi này không cản trở tài liệu hiện tại, nhưng sẽ th
 4. Thanh toán cận lâm sàng diễn ra trước từng dịch vụ, gom một lần, hay quyết toán cuối ca?
 5. Kết quả phải qua các vai trò nào: kỹ thuật viên nhập, bác sĩ chuyên khoa xác nhận, rồi mới “ready”?
 6. Nếu vắng lần hai, người bệnh được tự chọn vào lại ngay hay phải nhân viên mở lại?
-7. AI phase đầu chỉ tập trung vận hành, hay có yêu cầu demo thêm clinical decision support?
 
-Mặc định an toàn được đề xuất: single-site, synthetic-only, AI vận hành trước, mọi clinical AI chỉ là gợi ý có bác sĩ phê duyệt.
+Phạm vi AI đã chốt: single-site, synthetic-only cho demo; ưu tiên **US2 → US1 → US3**; không triển khai clinical decision support.
 
 ## 20. Nguồn tham khảo
 

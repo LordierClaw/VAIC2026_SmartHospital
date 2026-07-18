@@ -248,6 +248,7 @@ def transition(
 def seed(conn: sqlite3.Connection) -> None:
     if conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]:
         conn.execute("UPDATE users SET specialty = 'Nội tổng quát' WHERE role = 'doctor' AND specialty IS NULL")
+        conn.execute("UPDATE users SET display_name = 'Nhân viên y tế Hồng' WHERE email = 'ops@demo.local' AND display_name = 'Điều phối viên Hồng'")
         return
     patient_id = conn.execute(
         "INSERT INTO patients(name, phone, birth_date, created_at) VALUES (?, ?, ?, ?)",
@@ -256,7 +257,7 @@ def seed(conn: sqlite3.Connection) -> None:
     users = [
         ("patient@demo.local", "patient", "Nguyễn Minh Anh", None, patient_id),
         ("doctor@demo.local", "doctor", "BS. Trần Quốc Minh", "Nội tổng quát", None),
-        ("ops@demo.local", "ops", "Điều phối viên Hồng", None, None),
+        ("ops@demo.local", "ops", "Nhân viên y tế Hồng", None, None),
     ]
     for email, role, display_name, specialty, linked_patient_id in users:
         conn.execute(

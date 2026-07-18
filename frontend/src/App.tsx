@@ -74,7 +74,7 @@ function Login({ onLogin }: { onLogin: (user: User) => void }) {
 <div className="credentials mb-5">
 <Button type="button" data-testid="login-patient" variant="outline" onClick={() => setEmail('patient@demo.local')}>Bệnh nhân</Button>
 <Button type="button" data-testid="login-doctor" variant="outline" onClick={() => setEmail('doctor@demo.local')}>Bác sĩ</Button>
-<Button type="button" data-testid="login-ops" variant="outline" onClick={() => setEmail('ops@demo.local')}>Vận hành</Button>
+<Button type="button" data-testid="login-ops" variant="outline" onClick={() => setEmail('ops@demo.local')}>Nhân viên y tế</Button>
 </div>
 <form className="form-grid" onSubmit={submit}>
 <div>
@@ -366,16 +366,16 @@ function DoctorView() {
 function groupLabTasks(tasks: Task[]) { return Object.values(tasks.reduce<Record<string, Task[]>>((groups, task) => { const key = `${task.encounter_id}-${task.room_id}-${task.queue_number ?? 'pending'}`; (groups[key] ??= []).push(task); return groups }, {})) }
 function OpsView() {
   const [data, setData] = useState<OpsData | null>(null); const [activeTab, setActiveTab] = useState('reception'); const [name, setName] = useState('Trần Gia Hân'); const [phone, setPhone] = useState('0900000000'); const [doctorChoice, setDoctorChoice] = useState<Record<number, string>>({}); const [timeline, setTimeline] = useState<EventLog[]>([])
-  const refresh = async () => { try { setData(await api<OpsData>('/ops/dashboard')) } catch (error) { toast.error(error instanceof Error ? error.message : 'Không tải được điều phối.') } }
+  const refresh = async () => { try { setData(await api<OpsData>('/ops/dashboard')) } catch (error) { toast.error(error instanceof Error ? error.message : 'Không tải được dữ liệu nhân viên y tế.') } }
   useEffect(() => { void refresh(); const stream = new EventSource(`${API}/events/stream`, { withCredentials: true }); stream.onmessage = () => void refresh(); const timer = window.setInterval(() => void refresh(), 15000); return () => { stream.close(); window.clearInterval(timer) } }, [])
   const action = async (path: string, body?: unknown) => { try { await api(path, { method: 'POST', body: body ? JSON.stringify(body) : undefined }); toast.success('Đã cập nhật dữ liệu vận hành.'); await refresh() } catch (error) { toast.error(error instanceof Error ? error.message : 'Không thể cập nhật.') } }
   const walkIn = async (event: FormEvent) => { event.preventDefault(); await action('/encounters/walk-in', { patient_name: name, phone }); setName(''); setPhone('') }; const openTimeline = async (encounterId: number) => { try { setTimeline(await api<EventLog[]>(`/encounters/${encounterId}/events`)) } catch (error) { toast.error(error instanceof Error ? error.message : 'Không tải được timeline.') } }
   const labGroups = useMemo(() => groupLabTasks(data?.labs ?? []), [data]); const patientName = (id: number) => data?.encounters.find((encounter) => encounter.id === id)?.patient_name ?? `Ca #${id}`
-  if (!data) return <div className="empty">Đang tải bàn điều phối…</div>
+  if (!data) return <div className="empty">Đang tải khu vực nhân viên y tế…</div>
   return <section id="ops-dashboard">
 <div className="page-heading">
 <div>
-<h1>Trung tâm vận hành</h1>
+<h1>Nhân viên y tế</h1>
 <p>Tiếp đón, cận lâm sàng, nhà thuốc và dữ liệu trong một view.</p>
 </div>
 <Badge>{data.encounters.length} ca hoạt động</Badge>
@@ -509,7 +509,7 @@ function OpsView() {
 </div>
 </TabsContent>
 </Tabs>
-<nav className="mobile-ops-nav" aria-label="Điều hướng vận hành">
+<nav className="mobile-ops-nav" aria-label="Điều hướng nhân viên y tế">
 <Button variant="ghost" onClick={() => setActiveTab('reception')}>
 <UsersRound size={17} />Tiếp đón</Button>
 <Button variant="ghost" onClick={() => setActiveTab('lab')}>
@@ -542,7 +542,7 @@ function MobileNav({ role, onLogout }: { role: Exclude<Role, 'ops'>; onLogout: (
 function App() { const [user, setUser] = useState<User | null | undefined>(undefined); useEffect(() => { void api<{ user: User }>('/auth/me').then((result) => setUser(result.user)).catch(() => setUser(null)) }, []); const logout = async () => { setUser(null); try { await api('/auth/logout', { method: 'POST' }); toast.success('Đã đăng xuất.') } catch (error) { toast.error(error instanceof Error ? error.message : 'Phiên server chưa đóng.') } }; if (user === undefined) return <div className="login-page">Đang khởi động CareFlow…</div>; if (!user) return <>
 <Login onLogin={setUser} />
 <Toaster position="top-center" richColors />
-</>; const icon = user.role === 'patient' ? <UserRound size={17} /> : user.role === 'doctor' ? <Stethoscope size={17} /> : <UsersRound size={17} />; const roleLabel = user.role === 'patient' ? 'Bệnh nhân' : user.role === 'doctor' ? 'Bác sĩ' : 'Vận hành'; return <div className="app-shell">
+</>; const icon = user.role === 'patient' ? <UserRound size={17} /> : user.role === 'doctor' ? <Stethoscope size={17} /> : <UsersRound size={17} />; const roleLabel = user.role === 'patient' ? 'Bệnh nhân' : user.role === 'doctor' ? 'Bác sĩ' : 'Nhân viên y tế'; return <div className="app-shell">
 <header className="app-header">
 <div className="brand">
 <span className="brand-mark">
