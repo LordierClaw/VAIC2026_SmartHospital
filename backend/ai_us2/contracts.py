@@ -135,3 +135,4 @@ class AllocationResult(BaseModel):
     hard_violations: int = 0
     solver_status: str = "not_run"
     elapsed_ms: float = 0.0
+    policy_name: str = "unknown"
