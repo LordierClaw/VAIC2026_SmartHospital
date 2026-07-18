@@ -25,6 +25,12 @@ def test_assignment_respects_capacity_and_one_choice_per_patient() -> None:
     assert result.hard_violations == 0
 
 
+def test_model_policy_does_not_fallback_when_optional_score_columns_are_missing() -> None:
+    result = allocate_next_destinations(_candidates(), timeout_ms=400)
+
+    assert result.policy_name == "model"
+
+
 def test_low_readiness_patient_is_not_forced_into_immediate_capacity() -> None:
     result = allocate_next_destinations(_candidates(), timeout_ms=400)
     by_patient = {row["patient_id"]: row for row in result.assignments}

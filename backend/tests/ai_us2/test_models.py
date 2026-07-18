@@ -2,7 +2,20 @@ import numpy as np
 import pandas as pd
 
 from backend.ai_us2.baselines import fit_baselines
-from backend.ai_us2.models import train_model_bundle
+from backend.ai_us2.models import ModelBundle, train_model_bundle
+
+
+class _FakeQuantileModel:
+    def __init__(self, values) -> None:
+        self.values = values
+
+    def predict(self, frame):
+        return np.repeat([self.values], len(frame), axis=0)
+
+
+class _FakeClassifier:
+    def predict_proba(self, frame):
+        return np.repeat([[0.2, 0.8]], len(frame), axis=0)
 
 
 def _training_frame(n: int = 400) -> pd.DataFrame:
@@ -49,3 +62,24 @@ def test_latent_and_identifier_columns_are_never_features(tmp_path) -> None:
     bundle = train_model_bundle(frame.iloc[:300], frame.iloc[300:350], preset="fast", feature_groups={"behavior", "complexity"}, artifact_dir=tmp_path)
     assert "synthetic_pathway_profile" not in bundle.feature_names
     assert "patient_name" not in bundle.feature_names
+
+
+def test_catboost_predictions_apply_calibration_offsets() -> None:
+    bundle = ModelBundle(
+        feature_names=["workload_ahead_min"],
+        wait_offsets={"p10": -1.0, "p50": 2.0, "p90": 5.0},
+        ready_offsets={"p10": -0.5, "p50": 1.0, "p90": 3.0},
+        wait_model=_FakeQuantileModel([10.0, 12.0, 15.0]),
+        ready_delay_model=_FakeQuantileModel([2.0, 4.0, 6.0]),
+        ready_classifier=_FakeClassifier(),
+        model_family="catboost_multi_quantile",
+    )
+
+    pred = bundle.predict(pd.DataFrame({"workload_ahead_min": [1.0]}))
+
+    assert pred.loc[0, "wait_p10"] == 9.0
+    assert pred.loc[0, "wait_p50"] == 14.0
+    assert pred.loc[0, "wait_p90"] == 20.0
+    assert pred.loc[0, "ready_delay_p10"] == 1.5
+    assert pred.loc[0, "ready_delay_p50"] == 5.0
+    assert pred.loc[0, "ready_delay_p90"] == 9.0

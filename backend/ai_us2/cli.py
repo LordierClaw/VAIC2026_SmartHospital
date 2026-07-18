@@ -17,10 +17,11 @@ import pandas as pd
 from .baselines import BaselineBundle, fit_baselines
 from .config import RunConfig, load_config
 from .features import build_datasets
-from .metrics import evaluate_predictions
+from .metrics import evaluate_policy, evaluate_predictions
 from .models import ModelBundle, train_model_bundle
 from .optimizer import allocate_next_destinations
 from .report import atomic_write_json, write_placeholder_charts, write_report
+from .research import ablation_metrics, calibration_bins, policy_proxy_outcomes, scenario_metrics, subgroup_metrics, write_research_charts
 from .scoring import compute_us2_ovs, evaluate_hard_gates
 from .simulator import simulate_split
 
@@ -58,7 +59,7 @@ def run_all(
         feature_groups={"behavior", "complexity", "projected_load"},
         artifact_dir=run_dir / "models",
     )
-    evaluation = _evaluate_split("validation", split_data["validation"], validation_frame, bundle, baseline, cfg, train_frame)
+    evaluation = _evaluate_split("validation", split_data["validation"], validation_frame, bundle, baseline, cfg, train_frame, calibration_frame)
     _write_evaluation_artifacts(run_dir, evaluation, prefix="")
     atomic_write_json(run_dir / "policies/baseline_policy.json", {"wait_quantiles": baseline.wait_quantiles, "ready_probability": baseline.ready_probability})
     atomic_write_json(run_dir / "policies/optimizer_policy.json", {"policy_name": evaluation["allocation"].policy_name, "readiness_floor": cfg.optimizer.readiness_probability_floor})
@@ -84,6 +85,7 @@ def run_all(
     )
     write_report(run_dir / "reports/us2_evaluation.md", manifest, evaluation["summary"])
     write_placeholder_charts(run_dir / "reports")
+    write_research_charts(run_dir)
     manifest["artifact_hashes"] = _artifact_hashes(run_dir)
     atomic_write_json(run_dir / "manifest.json", manifest)
     print(f"VALIDATION_FROZEN {run_dir}")
@@ -120,7 +122,7 @@ def unlock_test(config_path: Path, run_dir: Path) -> Path:
     locked_frame = _training_frame(locked["snapshots"], locked["labels"])
     baseline = fit_baselines(train_frame)
     bundle = train_model_bundle(train_frame, calibration_frame, preset="fast", feature_groups={"behavior", "complexity", "projected_load"})
-    evaluation = _evaluate_split("locked_test", locked, locked_frame, bundle, baseline, cfg, train_frame)
+    evaluation = _evaluate_split("locked_test", locked, locked_frame, bundle, baseline, cfg, train_frame, calibration_frame)
     _write_evaluation_artifacts(run_dir, evaluation, prefix="locked_test_")
     _write_evaluation_artifacts(run_dir, evaluation, prefix="")
 
@@ -135,6 +137,7 @@ def unlock_test(config_path: Path, run_dir: Path) -> Path:
         "us2_ovs": evaluation["ovs"],
     })
     write_report(run_dir / "reports/us2_evaluation.md", manifest, evaluation["summary"])
+    write_research_charts(run_dir)
     manifest["artifact_hashes"] = _artifact_hashes(run_dir)
     atomic_write_json(manifest_path, manifest)
     print(f"LOCKED_TEST_OPENED_ONCE\nFINAL_STATUS={manifest['final_status']}\nCHAMPION={manifest['champion']}")
@@ -160,6 +163,7 @@ def _evaluate_split(
     baseline: BaselineBundle,
     cfg: RunConfig,
     train_frame: pd.DataFrame,
+    calibration_frame: pd.DataFrame,
 ) -> dict[str, Any]:
     pred = bundle.predict(frame)
     prediction_metrics = evaluate_predictions(frame, pred) if not frame.empty else {"mae": float("inf"), "p90_coverage": 0.0, "wis": float("inf")}
@@ -168,13 +172,16 @@ def _evaluate_split(
     baseline_mae = max(float(baseline_metrics["mae"]), 1e-9)
     prediction_metrics["wait_mae_skill"] = (baseline_mae - float(prediction_metrics["mae"])) / baseline_mae
     prediction_metrics["ready_brier_skill"] = _ready_brier_skill(frame, pred, train_frame)
+    current_outcomes, model_outcomes = policy_proxy_outcomes(frame, pred, baseline_pred, cfg.optimizer.readiness_probability_floor)
+    policy_metrics = evaluate_policy(model_outcomes, current_outcomes)
     candidates = _candidates_from_predictions(frame, pred)
     allocation = allocate_next_destinations(
         candidates,
         timeout_ms=cfg.optimizer.timeout_ms,
         readiness_probability_floor=cfg.optimizer.readiness_probability_floor,
     )
-    summary = _summary(split, data["events"], data["snapshots"], data["labels"], prediction_metrics, allocation)
+    policy_metrics["policy_name"] = allocation.policy_name
+    summary = _summary(split, data["events"], data["snapshots"], data["labels"], prediction_metrics, policy_metrics, allocation)
     gates = evaluate_hard_gates(summary, cfg)
     ovs = compute_us2_ovs(summary, gates)
     summary["us2_ovs_score"] = ovs["score"]
@@ -183,21 +190,32 @@ def _evaluate_split(
         "split": split,
         "prediction_metrics": prediction_metrics,
         "summary": summary,
+        "policy_metrics": policy_metrics,
+        "calibration_bins": calibration_bins(frame, pred),
+        "scenario_metrics": scenario_metrics(frame, pred, baseline_pred),
+        "subgroup_metrics": subgroup_metrics(model_outcomes, ["scenario_name", "mobility_band", "appointment_source"]),
+        "ablation_metrics": ablation_metrics(train_frame, calibration_frame, frame, baseline),
+        "feature_importance": bundle.feature_importance(),
         "allocation": allocation,
         "gates": gates,
         "ovs": ovs,
         "champion": champion,
         "champion_reason": reason,
+        "model_family": bundle.model_family,
     }
 
 
 def _write_evaluation_artifacts(run_dir: Path, evaluation: dict[str, Any], prefix: str) -> None:
     atomic_write_json(run_dir / f"metrics/{prefix}summary.json", evaluation["summary"])
     atomic_write_json(run_dir / f"metrics/{prefix}prediction_metrics.json", evaluation["prediction_metrics"])
+    atomic_write_json(run_dir / f"metrics/{prefix}policy_metrics.json", evaluation["policy_metrics"])
     atomic_write_json(run_dir / f"metrics/{prefix}end_to_end_metrics.json", {"assignments": len(evaluation["allocation"].assignments), "policy_name": evaluation["allocation"].policy_name})
     atomic_write_json(run_dir / f"metrics/{prefix}us2_ovs.json", evaluation["ovs"])
-    pd.DataFrame([{"scenario_name": scenario, "rows": int((evaluation["summary"]["scenario_counts"].get(scenario, 0)))} for scenario in sorted(EVALUATION_SCENARIOS)]).to_csv(run_dir / f"metrics/{prefix}scenario_metrics.csv", index=False)
-    pd.DataFrame([{"subgroup": "all", "worst_subgroup_p90_degradation": evaluation["summary"]["worst_subgroup_p90_degradation"]}]).to_csv(run_dir / f"metrics/{prefix}subgroup_metrics.csv", index=False)
+    evaluation["calibration_bins"].to_csv(run_dir / f"metrics/{prefix}calibration_bins.csv", index=False)
+    evaluation["scenario_metrics"].to_csv(run_dir / f"metrics/{prefix}scenario_metrics.csv", index=False)
+    evaluation["subgroup_metrics"].to_csv(run_dir / f"metrics/{prefix}subgroup_metrics.csv", index=False)
+    evaluation["ablation_metrics"].to_csv(run_dir / f"metrics/{prefix}ablation_metrics.csv", index=False)
+    evaluation["feature_importance"].to_csv(run_dir / f"metrics/{prefix}feature_importance.csv", index=False)
 
 
 def _training_frame(snapshots: pd.DataFrame, labels: pd.DataFrame) -> pd.DataFrame:
@@ -210,6 +228,7 @@ def _training_frame(snapshots: pd.DataFrame, labels: pd.DataFrame) -> pd.DataFra
         "patient_ready_delay_min",
         "ready_when_called",
         "label_available",
+        "service_duration_min",
     ]
     frame = labels[[column for column in target_columns if column in labels]].copy()
     safe_columns = [
@@ -235,6 +254,7 @@ def _training_frame(snapshots: pd.DataFrame, labels: pd.DataFrame) -> pd.DataFra
     frame["readiness_state"] = frame.get("readiness_state", "READY_IN_QUEUE").fillna("READY_IN_QUEUE")
     frame["explicit_return_delay_min"] = pd.to_numeric(frame.get("explicit_return_delay_min", 0), errors="coerce").fillna(0.0)
     frame["travel_p90"] = pd.to_numeric(frame.get("travel_p90", 5), errors="coerce").fillna(5.0)
+    frame["service_duration_min"] = pd.to_numeric(frame.get("service_duration_min", 0), errors="coerce").fillna(0.0)
     frame["service_group_count"] = pd.to_numeric(frame.get("service_group_count", 1), errors="coerce").fillna(1.0)
     frame["expected_work_units"] = pd.to_numeric(frame.get("expected_work_units", 1), errors="coerce").fillna(1.0)
     frame["incident_regime"] = frame.get("incident_regime", "NORMAL").fillna("NORMAL")
@@ -258,7 +278,15 @@ def _candidates_from_predictions(frame: pd.DataFrame, pred: pd.DataFrame) -> pd.
     return pd.DataFrame(rows)
 
 
-def _summary(split: str, events: pd.DataFrame, snapshots: pd.DataFrame, labels: pd.DataFrame, prediction_metrics: dict[str, float], allocation) -> dict[str, Any]:
+def _summary(
+    split: str,
+    events: pd.DataFrame,
+    snapshots: pd.DataFrame,
+    labels: pd.DataFrame,
+    prediction_metrics: dict[str, float],
+    policy_metrics: dict[str, float],
+    allocation,
+) -> dict[str, Any]:
     unknown_gap_ratio = float((labels.get("unknown_gap_min", pd.Series(dtype=float)) > 0.1).mean()) if not labels.empty else 1.0
     scenario_counts = events["scenario_name"].dropna().value_counts().to_dict() if "scenario_name" in events else {}
     future_leakage = _future_leakage_violations(snapshots)
@@ -276,13 +304,13 @@ def _summary(split: str, events: pd.DataFrame, snapshots: pd.DataFrame, labels: 
         "batch_p95_ms": float(allocation.elapsed_ms),
         "solver_success_rate": 1.0 if solver_ok else 0.0,
         "worst_subgroup_p90_degradation": _subgroup_degradation(labels),
-        "completion_reduction": 0.0,
-        "hospital_wait_reduction": 0.0,
+        "completion_reduction": float(policy_metrics.get("completion_reduction", 0.0)),
+        "hospital_wait_reduction": float(policy_metrics.get("hospital_wait_reduction", 0.0)),
         "wait_mae_skill": float(prediction_metrics.get("wait_mae_skill", 0.0)),
         "p90_coverage": float(prediction_metrics.get("p90_coverage", 0.0)),
         "ready_brier_skill": float(prediction_metrics.get("ready_brier_skill", 0.0)),
-        "missed_call_reduction": 0.0,
-        "workload_cv_reduction": 0.0,
+        "missed_call_reduction": float(policy_metrics.get("missed_call_reduction", 0.0)),
+        "workload_cv_reduction": float(policy_metrics.get("workload_cv_reduction", 0.0)),
         "overtime_reduction": 0.0,
         "recommendation_churn": 0.0,
         "incident_recovery_p95_ms": float(allocation.elapsed_ms),
@@ -362,7 +390,7 @@ def _manifest(
         "event_schema_version": cfg.schema_version,
         "feature_view_version": "us2_p0_v2",
         "label_version": "us2_labels_v1",
-        "model_family": "statistical_fallback",
+        "model_family": evaluation.get("model_family", "statistical_fallback"),
         "locked_test_opened": locked_test_opened,
         "locked_test_used_for_tuning": False,
         "final_evaluation_split": final_evaluation_split,

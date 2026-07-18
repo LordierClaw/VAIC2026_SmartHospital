@@ -1,4 +1,5 @@
 import importlib
+import json
 import sys
 
 from fastapi.testclient import TestClient
@@ -76,6 +77,60 @@ def test_catalog_orders_are_grouped_and_route_selection_is_persisted(tmp_path, m
         detail = patient.get(f"/api/encounters/{encounter_id}").json()
         assert next(task for task in detail["tasks"] if task["kind"] == "followup")["status"] == "queued"
         assert "route_selected" in [event["type"] for event in patient.get(f"/api/encounters/{encounter_id}/events").json()]
+
+
+def test_patient_dashboard_uses_ai_route_score_and_audits_selection(tmp_path, monkeypatch):
+    monkeypatch.setenv("SMART_HOSPITAL_DB", str(tmp_path / "ai-route.db"))
+    monkeypatch.setenv("SMART_HOSPITAL_SEED_HISTORY", "0")
+    sys.path.insert(0, str(__file__).rsplit("tests", 1)[0])
+    sys.modules.pop("app", None)
+    app_module = importlib.import_module("app")
+
+    def fake_ai(groups):
+        scored = []
+        for group in groups:
+            row = dict(group)
+            row["heuristic_score"] = group["score"]
+            row["score"] = 0.0 if group["room"]["code"] == "IMG-202" else 100.0
+            row["ai_wait_p50_min"] = 2.0
+            row["ai_wait_p90_min"] = 4.0
+            row["ready_probability"] = 0.91
+            row["model_family"] = "catboost_multi_quantile"
+            row["recommendation_source"] = "model"
+            scored.append(row)
+        return scored
+
+    monkeypatch.setattr(app_module, "score_destination_groups", fake_ai)
+
+    with TestClient(app_module.app) as patient, TestClient(app_module.app) as doctor, TestClient(app_module.app) as ops:
+        login(patient, "patient@demo.local")
+        suggestion = patient.get("/api/appointments/suggestions").json()[0]
+        encounter_id = patient.post("/api/appointments", json={"scheduled_for": suggestion["scheduled_for"]}).json()["encounter_id"]
+        patient.post(f"/api/encounters/{encounter_id}/check-in")
+        patient.post(f"/api/encounters/{encounter_id}/pay")
+        login(ops, "ops@demo.local")
+        ops.post(f"/api/encounters/{encounter_id}/assign", json={})
+        initial = patient.get("/api/patient/dashboard").json()["encounter"]["next_task"]
+        login(doctor, "doctor@demo.local")
+        patient.post(f"/api/care-tasks/{initial['id']}/arrive")
+        doctor.post(f"/api/care-tasks/{initial['id']}/call")
+        doctor.post(f"/api/care-tasks/{initial['id']}/start")
+        ordered = doctor.post(f"/api/encounters/{encounter_id}/clinical", json={"phase": "initial", "test_orders": ["CBC", "XRAY"]})
+        assert ordered.status_code == 200, ordered.text
+
+        dashboard = patient.get("/api/patient/dashboard").json()["encounter"]
+        recommended = next(group for group in dashboard["destination_groups"] if group["room_id"] == dashboard["recommended_room_id"])
+        assert recommended["room"]["code"] == "IMG-202"
+        assert recommended["recommendation_source"] == "model"
+        assert recommended["model_family"] == "catboost_multi_quantile"
+
+        selected = patient.post(f"/api/encounters/{encounter_id}/route-selection", json={"room_id": recommended["room_id"]})
+        assert selected.status_code == 200, selected.text
+        events = patient.get(f"/api/encounters/{encounter_id}/events").json()
+        metadata = json.loads(next(event for event in events if event["type"] == "route_selected")["metadata_json"])
+        assert metadata["recommendation_source"] == "model"
+        assert metadata["model_family"] == "catboost_multi_quantile"
+        assert metadata["recommended"] is True
 
 
 def test_group_queue_ignores_stale_tickets_and_keeps_next_room_selection(tmp_path, monkeypatch):

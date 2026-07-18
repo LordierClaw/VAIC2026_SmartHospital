@@ -24,6 +24,11 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from mock_data import seed_mock_data
 
+try:
+    from ai_us2.runtime import score_destination_groups
+except Exception:
+    score_destination_groups = None
+
 
 ROOT = Path(__file__).resolve().parent
 DB_PATH = Path(os.getenv("SMART_HOSPITAL_DB", ROOT / "data" / "hospital.db"))
@@ -524,7 +529,29 @@ def destination_groups(conn: sqlite3.Connection, encounter_id: int) -> list[dict
             "status": status, "queue_number": representative["queue_number"], "queue_ahead": representative_payload["queue_ahead"],
             "queue_wait_min": wait, "travel_min": travel, "score": wait + travel,
         })
+    groups = score_destination_groups(groups) if callable(score_destination_groups) else _heuristic_destination_groups(groups)
     return sorted(groups, key=lambda group: (rank[group["status"]], group["score"], group["room_id"]))
+
+
+def _heuristic_destination_groups(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    scored = []
+    for group in groups:
+        row = dict(group)
+        wait = float(group.get("queue_wait_min") or 0)
+        row["heuristic_score"] = float(group.get("score", 0))
+        row["ai_wait_p50_min"] = wait
+        row["ai_wait_p90_min"] = wait
+        row["ready_probability"] = 1.0
+        row["model_family"] = "heuristic"
+        row["recommendation_source"] = "heuristic_fallback"
+        scored.append(row)
+    return scored
+
+
+def recommendation_reason(groups: list[dict[str, Any]]) -> str:
+    if any(group.get("recommendation_source") == "model" for group in groups):
+        return "AI route demo dựa trên mô hình synthetic: dự báo thời gian chờ và readiness."
+    return "Thời gian chờ dự kiến + thời gian di chuyển"
 
 
 def refresh_ready_tasks(conn: sqlite3.Connection, encounter_id: int, actor_id: int | None = None) -> None:
@@ -692,7 +719,7 @@ def encounter_detail(encounter_id: int, user: dict[str, Any] = Depends(user_from
         encounter["recommended_room_id"] = recommended["room_id"] if recommended else None
         encounter["selected_room_id"] = encounter.get("selected_room_id")
         encounter["recommendation_updated_at"] = now()
-        encounter["recommendation_reason"] = "Thời gian chờ dự kiến + thời gian di chuyển"
+        encounter["recommendation_reason"] = recommendation_reason(groups)
         encounter["records"] = [
             dict(row)
             for row in conn.execute(
@@ -726,7 +753,7 @@ def patient_dashboard(user: dict[str, Any] = Depends(require("patient"))) -> dic
         encounter["destination_groups"] = groups
         encounter["recommended_room_id"] = recommended["room_id"] if recommended else None
         encounter["recommendation_updated_at"] = now()
-        encounter["recommendation_reason"] = "Thời gian chờ dự kiến + thời gian di chuyển"
+        encounter["recommendation_reason"] = recommendation_reason(groups)
         next_task = next(
             (item for item in encounter["tasks"] if item["status"] in ("queued", "arrived", "in_progress")),
             next((item for item in encounter["tasks"] if item["status"] == "waiting_result"), None),
@@ -862,7 +889,18 @@ def select_route(encounter_id: int, body: RouteSelectionBody, user: dict[str, An
             mutate=lambda: conn.execute("UPDATE encounters SET selected_room_id = ? WHERE id = ?", (body.room_id, encounter_id)),
             actor_id=user["id"], encounter_id=encounter_id, room_id=body.room_id,
             department=selected["room"]["department"],
-            metadata={"score": selected["score"], "queue_wait_min": selected["queue_wait_min"], "travel_min": selected["travel_min"], "recommended": bool(recommended and recommended["room_id"] == body.room_id)},
+            metadata={
+                "score": selected["score"],
+                "heuristic_score": selected.get("heuristic_score"),
+                "queue_wait_min": selected["queue_wait_min"],
+                "travel_min": selected["travel_min"],
+                "ai_wait_p50_min": selected.get("ai_wait_p50_min"),
+                "ai_wait_p90_min": selected.get("ai_wait_p90_min"),
+                "ready_probability": selected.get("ready_probability"),
+                "model_family": selected.get("model_family"),
+                "recommendation_source": selected.get("recommendation_source", "heuristic_fallback"),
+                "recommended": bool(recommended and recommended["room_id"] == body.room_id),
+            },
         )
         task = task_for_action(conn, selected["tasks"][0]["id"])
         return join_queue(conn, task, user["id"]) | {"selected_room_id": body.room_id}

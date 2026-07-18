@@ -26,6 +26,7 @@ def write_report(path: Path, manifest: dict[str, Any], summary: dict[str, Any]) 
 
 ## Executive result
 Champion: `{manifest["champion"]}`. Final status: `{manifest["final_status"]}`.
+Model family: `{manifest.get("model_family", "unknown")}`.
 
 ## Scope and synthetic-only warning
 `synthetic_demo_only=true`; this is not evidence of real-world clinical or operational effectiveness.
@@ -64,7 +65,7 @@ Status: `{manifest["final_status"]}`. Score: `{summary["us2_ovs_score"]}`.
 `{manifest["champion_reason"]}`
 
 ## Failure analysis
-Fallback model path is used when CatBoost/OR-Tools are unavailable or unnecessary for the synthetic demo.
+Fallback model path is used when CatBoost/OR-Tools are unavailable or when the learned policy fails release gates.
 
 ## Next highest-value step with real instrumentation
 Collect real queue episodes, patient readiness actions, and result-ready timestamps before production claims.

@@ -25,6 +25,8 @@ Tài liệu dùng bốn nhãn:
 
 ## 2. Kết luận nhanh về hiện trạng
 
+**Cập nhật US2 runtime:** gợi ý phòng cận lâm sàng hiện có thể chạy bằng artifact AI offline đã accepted qua `US2_AI_RUN_DIR`. Nếu thiếu artifact, model lỗi hoặc `US2_AI_ENABLED=0`, hệ thống tự fallback sang heuristic minh bạch. Đây vẫn là synthetic/mock demo, không phải bằng chứng vận hành bệnh viện thật.
+
 MVP hiện đã chạy được một ca ngoại trú xuyên ba vai trò:
 
 - Bệnh nhân đặt lịch, check-in, thanh toán mock, vào hàng chờ và theo dõi hành trình.

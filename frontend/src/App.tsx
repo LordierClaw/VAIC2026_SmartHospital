@@ -17,7 +17,7 @@ type Role = 'patient' | 'doctor' | 'ops'
 type User = { id: number; email: string; role: Role; display_name: string; patient_id: number | null }
 type Room = { id: number; code: string; name: string; department: string; building: string; floor: string; zone: string; instructions: string }
 type Task = { id: number; encounter_id: number; kind: 'consultation' | 'followup' | 'lab' | 'pharmacy'; label: string; department: string; room_id: number; status: string; estimated_wait_min: number; instructions: string; room: Room; result_text?: string | null; dependencies: number[]; patient_name?: string; queue_number?: number | null; queue_ahead?: number; called_at?: string | null }
-type DestinationGroup = { room_id: number; room: Room; tasks: Task[]; status: string; queue_number?: number | null; queue_ahead?: number; queue_wait_min: number; travel_min: number; score: number }
+type DestinationGroup = { room_id: number; room: Room; tasks: Task[]; status: string; queue_number?: number | null; queue_ahead?: number; queue_wait_min: number; travel_min: number; score: number; heuristic_score?: number; ai_wait_p50_min?: number; ai_wait_p90_min?: number; ready_probability?: number; model_family?: string; recommendation_source?: string }
 type Service = { code: string; name: string; department_code: string; avg_service_min: number; result_turnaround_min: number; preparation: string; room_id: number; room_name: string; floor: string; zone: string }
 type EventLog = { id: number; timestamp: string; type: string; department?: string | null }
 type RecordItem = { phase: string; symptoms: string; notes: string; diagnosis: string; doctor_name?: string }
@@ -45,6 +45,9 @@ function locationLabel(room: Pick<Room, 'building' | 'floor' | 'zone'>) { return
 function Status({ value }: { value: string }) { return <Badge className={value === 'completed' ? 'bg-emerald-100 text-emerald-800' : value === 'blocked' || value === 'waiting_result' ? 'bg-amber-100 text-amber-800' : 'bg-cyan-100 text-cyan-800'}>{statusLabel[value] ?? value}</Badge> }
 function serviceGroupName(code: string) { return code === 'IMAGING' ? 'Chẩn đoán hình ảnh' : code === 'LAB' ? 'Xét nghiệm' : 'Thăm dò & chuyên khoa' }
 function taskIcon(task: Task) { return task.kind === 'lab' ? <FlaskConical size={15} /> : task.kind === 'pharmacy' ? <Pill size={15} /> : <Stethoscope size={15} /> }
+function routeSourceLabel(group: DestinationGroup) { return group.recommendation_source === 'model' ? 'AI route demo' : 'Fallback demo' }
+function waitRangeLabel(group: DestinationGroup) { const p50 = Math.round(group.ai_wait_p50_min ?? group.queue_wait_min); const p90 = Math.round(group.ai_wait_p90_min ?? group.queue_wait_min); return `${p50}-${p90} phút` }
+function readinessLabel(group: DestinationGroup) { return `${Math.round((group.ready_probability ?? 1) * 100)}% ready` }
 
 function LocationCard({ room }: { room: Room }) {
   return <div className="location-card">
@@ -178,6 +181,11 @@ function PatientView() {
 </CardHeader>
 <CardContent>
 <p className="text-sm opacity-90">{locationLabel(activeGroup.room)}</p>
+<div className="ai-route-strip">
+<span>{routeSourceLabel(activeGroup)}</span>
+<strong>{waitRangeLabel(activeGroup)}</strong>
+<small>{readinessLabel(activeGroup)} · {activeGroup.model_family ?? 'heuristic'}</small>
+</div>
 <p className="mt-3 text-sm opacity-80">Chờ khoảng {activeGroup.queue_wait_min} phút · di chuyển {activeGroup.travel_min} phút. {dashboard.recommendation_reason}</p>{activeGroup.status === 'queued' && <Button data-testid="patient-arrive" className="mt-5 bg-white text-cyan-800 hover:bg-white/90" onClick={() => void action(`/encounters/${dashboard.id}/route-selection`, { room_id: activeGroup.room_id })}>
 <Check /> Chọn phòng & vào hàng chờ</Button>}{activeGroup.status === 'arrived' && !activeGroup.tasks.some((task) => task.called_at) && <div className="queue-ticket">
 <span>Số thứ tự chung</span>
@@ -204,6 +212,7 @@ function PatientView() {
 <CardContent>{groups.some((group) => group.status === 'queued') ? groups.filter((group) => group.status === 'queued').map((group) => <div className="destination-row" key={group.room_id}>
 <div>
 <strong>{group.room.name}</strong>
+<div className="route-inline"><Badge variant="outline">{routeSourceLabel(group)}</Badge><span>p50-p90 {waitRangeLabel(group)}</span><span>{readinessLabel(group)}</span></div>
 <p>{group.tasks.map((task) => task.label).join(' · ')} · chờ {group.queue_wait_min} phút · đi {group.travel_min} phút</p>
 </div>
 <Button size="sm" variant={group.room_id === activeGroup.room_id ? 'secondary' : 'outline'} disabled={group.room_id === activeGroup.room_id} onClick={() => void action(`/encounters/${dashboard.id}/route-selection`, { room_id: group.room_id })}>{group.room_id === dashboard.recommended_room_id ? 'Chọn gợi ý & vào hàng' : 'Chọn & vào hàng chờ'}</Button>

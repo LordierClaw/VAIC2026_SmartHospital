@@ -41,15 +41,17 @@ def _assign(candidates: pd.DataFrame, policy_name: str, fallback: bool = False, 
     frame["capacity"] = pd.to_numeric(frame.get("capacity", 0), errors="coerce").fillna(0).astype(int)
     frame = frame[frame["eligible"] & (frame["capacity"] > 0)]
     capacities = frame.groupby("resource_id")["capacity"].max().to_dict()
+    frame["score_value"] = _score(frame, fallback)
+    frame = frame.sort_values(["priority", "patient_id", "score_value"], ascending=[False, True, True])
     assignments: list[dict] = []
-    for patient_id, group in frame.sort_values(["priority", "patient_id"], ascending=[False, True]).groupby("patient_id", sort=False):
+    for patient_id, group in frame.groupby("patient_id", sort=False):
         ready_probability = pd.to_numeric(group.get("ready_probability", pd.Series([1.0])), errors="coerce").fillna(1.0).max()
         if ready_probability < readiness_probability_floor:
             assignments.append({"patient_id": patient_id, "action": "WAIT_RETURN", "reason": "low_readiness"})
             continue
         chosen = None
-        for _, row in group.assign(_score=_score(group, fallback)).sort_values("_score").iterrows():
-            resource_id = row["resource_id"]
+        for row in group.itertuples(index=False):
+            resource_id = row.resource_id
             if capacities.get(resource_id, 0) > 0:
                 chosen = row
                 capacities[resource_id] -= 1
@@ -59,9 +61,9 @@ def _assign(candidates: pd.DataFrame, policy_name: str, fallback: bool = False, 
         else:
             assignments.append({
                 "patient_id": patient_id,
-                "resource_id": chosen["resource_id"],
+                "resource_id": chosen.resource_id,
                 "action": "ASSIGN",
-                "score": float(chosen["_score"]),
+                "score": float(chosen.score_value),
             })
     return AllocationResult(assignments=assignments, hard_violations=_hard_violations(assignments, candidates), solver_status="feasible", policy_name=policy_name)
 
@@ -77,10 +79,14 @@ def _score(frame: pd.DataFrame, fallback: bool) -> pd.Series:
         0.40 * wait
         + 0.15 * travel
         + 0.10 * workload
-        + 0.10 * pd.to_numeric(frame.get("projected_congestion", 0), errors="coerce").fillna(0)
-        + 0.05 * pd.to_numeric(frame.get("replan_penalty", 0), errors="coerce").fillna(0)
-        + 0.05 * pd.to_numeric(frame.get("underestimation_risk", 0), errors="coerce").fillna(0)
+        + 0.10 * _num(frame, "projected_congestion", 0)
+        + 0.05 * _num(frame, "replan_penalty", 0)
+        + 0.05 * _num(frame, "underestimation_risk", 0)
     )
+
+
+def _num(frame: pd.DataFrame, column: str, default: float) -> pd.Series:
+    return pd.to_numeric(frame.get(column, pd.Series(default, index=frame.index)), errors="coerce").fillna(default)
 
 
 def _hard_violations(assignments: list[dict], original: pd.DataFrame) -> int:

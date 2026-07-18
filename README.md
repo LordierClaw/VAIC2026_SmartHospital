@@ -42,4 +42,15 @@ npm run lint
 npm run build
 ```
 
+## US2 AI runtime demo
+
+Route recommendation cho các phòng cận lâm sàng có thể dùng artifact US2 đã được `ACCEPTED/PASSED`:
+
+```powershell
+python -m backend.ai_us2.cli run-all --config backend/ai_us2/configs/demo_4h.yaml --artifact-root artifacts/us2_research --reduced
+$env:US2_AI_RUN_DIR = "artifacts/us2_research/<RUN_ID>"
+```
+
+Nếu `US2_AI_RUN_DIR` thiếu, manifest không accepted, hoặc `US2_AI_ENABLED=0`, backend tự quay về heuristic `queue_wait_min + travel_min` và trả `recommendation_source=heuristic_fallback`.
+
 Backend ghi event bất biến cho các mốc nghiệp vụ và tài khoản nhân viên y tế có thể xuất CSV từ màn hình **Dữ liệu**. Phạm vi AI ưu tiên tối ưu lộ trình khám (US2), sau đó gợi ý lịch hẹn (US1), và cuối cùng mới dự báo nhu cầu bệnh nhân/vật tư/thiết bị (US3).
