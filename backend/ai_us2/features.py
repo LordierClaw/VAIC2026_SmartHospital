@@ -20,6 +20,8 @@ def build_datasets(events: pd.DataFrame, config: RunConfig | None) -> tuple[pd.D
     if events.empty:
         return pd.DataFrame(), pd.DataFrame()
     frame = events.copy()
+    if "quality_flags" in frame and frame["quality_flags"].apply(_has_clock_skew).any():
+        raise ValueError("CLOCK_SKEW_INJECTED rows are invalid for feature and label builders")
     for column in ("event_time", "observed_at", "available_time", "ingested_at"):
         if column in frame:
             frame[column] = pd.to_datetime(frame[column], utc=True)
@@ -89,9 +91,11 @@ def _build_labels(events: pd.DataFrame) -> pd.DataFrame:
         service_started = _first_time(group, "SERVICE_STARTED")
         service_completed = _first_time(group, "SERVICE_COMPLETED")
         result_ready = _first_time(group, "RESULT_READY")
-        self_delay = _episode_minutes(group, "TEMPORARY_LEAVE_STARTED", "TEMPORARY_LEAVE_ENDED")
-        active_travel = max(0.0, minutes_between(departed, arrived) - self_delay)
-        hospital_wait = minutes_between(queue_joined or arrived, service_started)
+        travel_self_delay = _episode_minutes(group, "TEMPORARY_LEAVE_STARTED", "TEMPORARY_LEAVE_ENDED")
+        queue_self_delay = _not_ready_minutes(group)
+        self_delay = travel_self_delay + queue_self_delay
+        active_travel = max(0.0, minutes_between(departed, arrived) - travel_self_delay)
+        hospital_wait = max(0.0, minutes_between(queue_joined or arrived, service_started) - queue_self_delay)
         service_duration = minutes_between(service_started, service_completed)
         step_elapsed = minutes_between(departed or queue_joined, service_completed or service_started)
         known_other = minutes_between(arrived, queue_joined)
@@ -115,6 +119,11 @@ def _build_labels(events: pd.DataFrame) -> pd.DataFrame:
             "known_other_min": known_other,
             "is_censored": pd.isna(service_started) or pd.isna(service_completed),
             "label_available": not (pd.isna(service_started) or pd.isna(service_completed)),
+            "scenario_name": _last_value(group, "scenario_name", "UNKNOWN"),
+            "mobility_band": _last_value(group, "mobility_band", "UNKNOWN"),
+            "appointment_source": _last_value(group, "appointment_source", "unknown"),
+            "specialty": _last_value(group, "specialty", "unknown"),
+            "shift": _last_value(group, "shift", "unknown"),
         }
         rows.append(labels)
     return validate_time_conservation(pd.DataFrame(rows))
@@ -131,8 +140,23 @@ def _episode_minutes(group: pd.DataFrame, start_type: str, end_type: str) -> flo
     return sum(minutes_between(start, end) for start, end in zip(starts, ends))
 
 
+def _not_ready_minutes(group: pd.DataFrame) -> float:
+    total = 0.0
+    for start in group[group["event_type"].eq("PATIENT_NOT_READY")]["event_time"]:
+        later = group[group["event_time"].gt(start) & group["event_type"].isin(["PATIENT_RETURNED", "PATIENT_CALLED", "SERVICE_STARTED"])]
+        if not later.empty:
+            total += minutes_between(start, later.iloc[0]["event_time"])
+    return total
+
+
 def _last_value(frame: pd.DataFrame, column: str, default: object) -> object:
     if column not in frame:
         return default
     values = frame[column].dropna()
     return default if values.empty else values.iloc[-1]
+
+
+def _has_clock_skew(value: object) -> bool:
+    if isinstance(value, list):
+        return "CLOCK_SKEW_INJECTED" in value
+    return "CLOCK_SKEW_INJECTED" in str(value)

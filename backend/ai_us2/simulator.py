@@ -76,8 +76,9 @@ def simulate_split(
 
     for day in range(days):
         day_start = start + timedelta(days=day, hours=8)
+        day_has_incident = any(_scenario_for(config, seed, index) == "INCIDENT" for index in range(config.simulation.patients_per_day))
         for resource_id, capacity in RESOURCE_CAPACITY.items():
-            scenario = "INCIDENT" if day % 5 == 4 and resource_id in {"IMG-202", "LAB-106"} else "NORMAL"
+            scenario = "INCIDENT" if day_has_incident and resource_id in {"IMG-202", "LAB-106"} else "NORMAL"
             changed = max(0, capacity - (1 if scenario == "INCIDENT" else 0))
             add(
                 EventType.CAPACITY_CHANGED,
@@ -98,10 +99,10 @@ def simulate_split(
             pathway = PATHWAYS[pathway_name]
             mobility = MOBILITY[absolute_index % len(MOBILITY)]
             navigation = NAVIGATION[absolute_index % len(NAVIGATION)]
-            availability = AVAILABILITY[absolute_index % len(AVAILABILITY)]
+            scenario_name = _scenario_for(config, seed, patient_index)
+            availability = _availability_for(scenario_name, absolute_index)
             connectivity = CONNECTIVITY[absolute_index % len(CONNECTIVITY)]
             route_behavior = ROUTE_BEHAVIOR[absolute_index % len(ROUTE_BEHAVIOR)]
-            scenario_name = "INCIDENT" if day % 5 == 4 else ("BEHAVIOR" if availability != "CONTINUE" else "NORMAL")
             priority = 1 if absolute_index % 17 == 0 else 0
             appointment_source = "walk_in" if absolute_index % 3 == 0 else "appointment"
             specialty = SPECIALTIES[absolute_index % len(SPECIALTIES)]
@@ -204,3 +205,20 @@ def simulate_split(
                 add(EventType.APP_WENT_OFFLINE, encounter_id, now + timedelta(minutes=1), readiness_state=ReadinessState.UNKNOWN, **common)
 
     return pd.DataFrame(rows).sort_values(["event_time", "event_id"]).reset_index(drop=True)
+
+
+def _scenario_for(config: RunConfig, seed: int, patient_index: int) -> str:
+    bucket = ((patient_index * 37 + seed) % 100) / 100
+    if bucket < config.simulation.normal_scenario_share:
+        return "NORMAL"
+    if bucket < config.simulation.normal_scenario_share + config.simulation.behavior_scenario_share:
+        return "BEHAVIOR"
+    return "INCIDENT"
+
+
+def _availability_for(scenario_name: str, absolute_index: int) -> str:
+    if scenario_name == "NORMAL":
+        return "CONTINUE"
+    if scenario_name == "INCIDENT":
+        return "CONTINUE" if absolute_index % 2 else "PHONE"
+    return AVAILABILITY[1 + absolute_index % (len(AVAILABILITY) - 1)]

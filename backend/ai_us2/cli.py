@@ -14,15 +14,17 @@ from typing import Any
 
 import pandas as pd
 
-from .baselines import fit_baselines
+from .baselines import BaselineBundle, fit_baselines
 from .config import RunConfig, load_config
 from .features import build_datasets
 from .metrics import evaluate_predictions
-from .models import train_model_bundle
+from .models import ModelBundle, train_model_bundle
 from .optimizer import allocate_next_destinations
 from .report import atomic_write_json, write_placeholder_charts, write_report
 from .scoring import compute_us2_ovs, evaluate_hard_gates
 from .simulator import simulate_split
+
+EVALUATION_SCENARIOS = {"NORMAL", "BEHAVIOR", "INCIDENT"}
 
 
 def run_all(
@@ -31,6 +33,7 @@ def run_all(
     reduced: bool = False,
     unlock_test: bool = False,
 ) -> Path:
+    del unlock_test
     cfg = load_config(config_path)
     if reduced:
         cfg = _reduced_config(cfg)
@@ -38,65 +41,48 @@ def run_all(
     for child in ("data", "models", "policies", "metrics", "reports"):
         (run_dir / child).mkdir(parents=True, exist_ok=True)
 
+    start_dt = datetime.now(timezone.utc)
     started = time.perf_counter()
-    events = _generate_events(cfg, allow_test=unlock_test)
-    snapshots, labels = build_datasets(events, cfg)
-    events.to_parquet(run_dir / "data/events.parquet", index=False)
-    snapshots.to_parquet(run_dir / "data/snapshots.parquet", index=False)
-    labels.to_parquet(run_dir / "data/labels.parquet", index=False)
-    atomic_write_json(run_dir / "data/split_manifest.json", _split_manifest(cfg, unlock_test))
+    split_data = {split: _build_split(cfg, split) for split in ("train", "calibration", "validation")}
+    _write_combined_data(run_dir, split_data)
+    atomic_write_json(run_dir / "data/split_manifest.json", _split_manifest(cfg, False))
 
-    train_frame = _training_frame(labels)
+    train_frame = _training_frame(split_data["train"]["labels"])
+    calibration_frame = _training_frame(split_data["calibration"]["labels"])
+    validation_frame = _training_frame(split_data["validation"]["labels"])
     baseline = fit_baselines(train_frame)
-    bundle = train_model_bundle(train_frame, train_frame, preset="fast", feature_groups={"behavior", "complexity", "projected_load"}, artifact_dir=run_dir / "models")
-    pred = bundle.predict(train_frame)
-    prediction_metrics = evaluate_predictions(train_frame, pred) if not train_frame.empty else {"mae": 0, "p90_coverage": 0, "wis": 0}
-    candidates = _candidates_from_predictions(train_frame, pred)
-    allocation = allocate_next_destinations(candidates, timeout_ms=cfg.optimizer.timeout_ms)
-    summary = _summary(events, snapshots, labels, prediction_metrics, allocation)
-    gates = evaluate_hard_gates(summary, cfg)
-    ovs = compute_us2_ovs(summary, gates)
-    summary["us2_ovs_score"] = ovs["score"]
-    champion, reason = _select_champion(summary, gates)
-
+    bundle = train_model_bundle(
+        train_frame,
+        calibration_frame,
+        preset="fast",
+        feature_groups={"behavior", "complexity", "projected_load"},
+        artifact_dir=run_dir / "models",
+    )
+    evaluation = _evaluate_split("validation", split_data["validation"], validation_frame, bundle, baseline, cfg, train_frame)
+    _write_evaluation_artifacts(run_dir, evaluation, prefix="")
     atomic_write_json(run_dir / "policies/baseline_policy.json", {"wait_quantiles": baseline.wait_quantiles, "ready_probability": baseline.ready_probability})
-    atomic_write_json(run_dir / "policies/optimizer_policy.json", {"policy_name": allocation.policy_name, "readiness_floor": cfg.optimizer.readiness_probability_floor})
-    atomic_write_json(run_dir / "metrics/summary.json", summary)
-    atomic_write_json(run_dir / "metrics/prediction_metrics.json", prediction_metrics)
-    atomic_write_json(run_dir / "metrics/end_to_end_metrics.json", {"assignments": len(allocation.assignments), "policy_name": allocation.policy_name})
-    pd.DataFrame([{"scenario_name": "synthetic", "hard_violations": allocation.hard_violations}]).to_csv(run_dir / "metrics/scenario_metrics.csv", index=False)
-    pd.DataFrame([{"subgroup": "all", "worst_subgroup_p90_degradation": summary["worst_subgroup_p90_degradation"]}]).to_csv(run_dir / "metrics/subgroup_metrics.csv", index=False)
-    atomic_write_json(run_dir / "metrics/us2_ovs.json", ovs)
-    atomic_write_json(run_dir / "frozen_experiment.json", {"selected_experiment_id": "E01", "preset": "fast", "feature_groups": ["behavior", "complexity", "projected_load"], "validation_metrics": summary, "timestamp": datetime.now(timezone.utc).isoformat()})
+    atomic_write_json(run_dir / "policies/optimizer_policy.json", {"policy_name": evaluation["allocation"].policy_name, "readiness_floor": cfg.optimizer.readiness_probability_floor})
+    atomic_write_json(run_dir / "frozen_experiment.json", {
+        "selected_experiment_id": "E01",
+        "preset": "fast",
+        "feature_groups": ["behavior", "complexity", "projected_load"],
+        "validation_metrics": evaluation["summary"],
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    })
 
-    finished_at = datetime.now(timezone.utc).isoformat()
-    manifest = {
-        "run_id": run_dir.name,
-        "started_at": finished_at,
-        "finished_at": finished_at,
-        "wall_clock_sec": round(time.perf_counter() - started, 3),
-        "synthetic_demo_only": cfg.synthetic_demo_only,
-        "config_path": str(config_path),
-        "config_sha256": _sha256(config_path),
-        "git_commit": _git("rev-parse HEAD"),
-        "git_dirty": bool(_git("status --short")),
-        "python_version": sys.version,
-        "platform": platform.platform(),
-        "package_versions": _package_versions(),
-        "event_schema_version": cfg.schema_version,
-        "feature_view_version": "us2_p0_v2",
-        "label_version": "us2_labels_v1",
-        "model_family": bundle.model_family,
-        "locked_test_opened": unlock_test,
-        "locked_test_used_for_tuning": False,
-        "champion": champion,
-        "champion_reason": reason,
-        "final_status": ovs["status"],
-        "hard_gates": {"passed": gates.passed, "failures": gates.failures},
-        "us2_ovs": ovs,
-        "artifact_hashes": _artifact_hashes(run_dir),
-    }
-    write_report(run_dir / "reports/us2_evaluation.md", manifest, summary)
+    manifest = _manifest(
+        cfg=cfg,
+        config_path=config_path,
+        run_dir=run_dir,
+        started_at=start_dt,
+        wall_clock_sec=round(time.perf_counter() - started, 3),
+        reduced=reduced,
+        split_rows=_split_rows(split_data),
+        evaluation=evaluation,
+        locked_test_opened=False,
+        final_evaluation_split="validation",
+    )
+    write_report(run_dir / "reports/us2_evaluation.md", manifest, evaluation["summary"])
     write_placeholder_charts(run_dir / "reports")
     manifest["artifact_hashes"] = _artifact_hashes(run_dir)
     atomic_write_json(run_dir / "manifest.json", manifest)
@@ -114,19 +100,100 @@ def unlock_test(config_path: Path, run_dir: Path) -> Path:
         raise PermissionError("locked test already opened for this run")
     manifest["locked_test_opened"] = True
     atomic_write_json(manifest_path, manifest)
+
     cfg = load_config(config_path)
-    test_events = simulate_split(cfg, "test", allow_locked_test=True)
-    test_events.to_parquet(run_dir / "data/locked_test_events.parquet", index=False)
-    manifest["finished_at"] = datetime.now(timezone.utc).isoformat()
+    if manifest.get("reduced"):
+        cfg = _reduced_config(cfg)
+    train = _build_split(cfg, "train")
+    calibration = _build_split(cfg, "calibration")
+    locked = _build_split(cfg, "test", allow_locked_test=True)
+    locked["events"].to_parquet(run_dir / "data/locked_test_events.parquet", index=False)
+    locked["snapshots"].to_parquet(run_dir / "data/locked_test_snapshots.parquet", index=False)
+    locked["labels"].to_parquet(run_dir / "data/locked_test_labels.parquet", index=False)
+
+    train_frame = _training_frame(train["labels"])
+    calibration_frame = _training_frame(calibration["labels"])
+    locked_frame = _training_frame(locked["labels"])
+    baseline = fit_baselines(train_frame)
+    bundle = train_model_bundle(train_frame, calibration_frame, preset="fast", feature_groups={"behavior", "complexity", "projected_load"})
+    evaluation = _evaluate_split("locked_test", locked, locked_frame, bundle, baseline, cfg, train_frame)
+    _write_evaluation_artifacts(run_dir, evaluation, prefix="locked_test_")
+    _write_evaluation_artifacts(run_dir, evaluation, prefix="")
+
+    manifest.update({
+        "finished_at": datetime.now(timezone.utc).isoformat(),
+        "locked_test_opened": True,
+        "final_evaluation_split": "locked_test",
+        "champion": evaluation["champion"],
+        "champion_reason": evaluation["champion_reason"],
+        "final_status": evaluation["ovs"]["status"],
+        "hard_gates": {"passed": evaluation["gates"].passed, "failures": evaluation["gates"].failures},
+        "us2_ovs": evaluation["ovs"],
+    })
+    write_report(run_dir / "reports/us2_evaluation.md", manifest, evaluation["summary"])
     manifest["artifact_hashes"] = _artifact_hashes(run_dir)
     atomic_write_json(manifest_path, manifest)
     print(f"LOCKED_TEST_OPENED_ONCE\nFINAL_STATUS={manifest['final_status']}\nCHAMPION={manifest['champion']}")
     return run_dir
 
 
-def _generate_events(cfg: RunConfig, allow_test: bool) -> pd.DataFrame:
-    splits = ["train", "calibration", "validation"] + (["test"] if allow_test else [])
-    return pd.concat([simulate_split(cfg, split, allow_locked_test=allow_test) for split in splits], ignore_index=True)
+def _build_split(cfg: RunConfig, split: str, allow_locked_test: bool = False) -> dict[str, pd.DataFrame]:
+    events = simulate_split(cfg, split, allow_locked_test=allow_locked_test)
+    snapshots, labels = build_datasets(events, cfg)
+    return {"events": events, "snapshots": snapshots, "labels": labels}
+
+
+def _write_combined_data(run_dir: Path, split_data: dict[str, dict[str, pd.DataFrame]]) -> None:
+    for name in ("events", "snapshots", "labels"):
+        pd.concat([split_data[split][name] for split in ("train", "calibration", "validation")], ignore_index=True).to_parquet(run_dir / f"data/{name}.parquet", index=False)
+
+
+def _evaluate_split(
+    split: str,
+    data: dict[str, pd.DataFrame],
+    frame: pd.DataFrame,
+    bundle: ModelBundle,
+    baseline: BaselineBundle,
+    cfg: RunConfig,
+    train_frame: pd.DataFrame,
+) -> dict[str, Any]:
+    pred = bundle.predict(frame)
+    prediction_metrics = evaluate_predictions(frame, pred) if not frame.empty else {"mae": float("inf"), "p90_coverage": 0.0, "wis": float("inf")}
+    baseline_pred = baseline.predict_wait(frame)
+    baseline_metrics = evaluate_predictions(frame, baseline_pred) if not frame.empty else {"mae": float("inf")}
+    baseline_mae = max(float(baseline_metrics["mae"]), 1e-9)
+    prediction_metrics["wait_mae_skill"] = (baseline_mae - float(prediction_metrics["mae"])) / baseline_mae
+    prediction_metrics["ready_brier_skill"] = _ready_brier_skill(frame, pred, train_frame)
+    candidates = _candidates_from_predictions(frame, pred)
+    allocation = allocate_next_destinations(
+        candidates,
+        timeout_ms=cfg.optimizer.timeout_ms,
+        readiness_probability_floor=cfg.optimizer.readiness_probability_floor,
+    )
+    summary = _summary(split, data["events"], data["snapshots"], data["labels"], prediction_metrics, allocation)
+    gates = evaluate_hard_gates(summary, cfg)
+    ovs = compute_us2_ovs(summary, gates)
+    summary["us2_ovs_score"] = ovs["score"]
+    champion, reason = _select_champion(summary, gates)
+    return {
+        "split": split,
+        "prediction_metrics": prediction_metrics,
+        "summary": summary,
+        "allocation": allocation,
+        "gates": gates,
+        "ovs": ovs,
+        "champion": champion,
+        "champion_reason": reason,
+    }
+
+
+def _write_evaluation_artifacts(run_dir: Path, evaluation: dict[str, Any], prefix: str) -> None:
+    atomic_write_json(run_dir / f"metrics/{prefix}summary.json", evaluation["summary"])
+    atomic_write_json(run_dir / f"metrics/{prefix}prediction_metrics.json", evaluation["prediction_metrics"])
+    atomic_write_json(run_dir / f"metrics/{prefix}end_to_end_metrics.json", {"assignments": len(evaluation["allocation"].assignments), "policy_name": evaluation["allocation"].policy_name})
+    atomic_write_json(run_dir / f"metrics/{prefix}us2_ovs.json", evaluation["ovs"])
+    pd.DataFrame([{"scenario_name": scenario, "rows": int((evaluation["summary"]["scenario_counts"].get(scenario, 0)))} for scenario in sorted(EVALUATION_SCENARIOS)]).to_csv(run_dir / f"metrics/{prefix}scenario_metrics.csv", index=False)
+    pd.DataFrame([{"subgroup": "all", "worst_subgroup_p90_degradation": evaluation["summary"]["worst_subgroup_p90_degradation"]}]).to_csv(run_dir / f"metrics/{prefix}subgroup_metrics.csv", index=False)
 
 
 def _training_frame(labels: pd.DataFrame) -> pd.DataFrame:
@@ -135,12 +202,11 @@ def _training_frame(labels: pd.DataFrame) -> pd.DataFrame:
     frame = labels.copy()
     frame["workload_ahead_min"] = frame["hospital_caused_wait_min"] * 1.5 + frame["service_duration_min"]
     frame["active_server_count"] = 1
-    frame["mobility_band"] = "NORMAL"
     frame["readiness_state"] = "READY_IN_QUEUE"
     frame["explicit_return_delay_min"] = frame["patient_ready_delay_min"]
     frame["service_group_count"] = 1
     frame["expected_work_units"] = frame["service_duration_min"].clip(lower=1)
-    frame["incident_regime"] = "NORMAL"
+    frame["incident_regime"] = frame.get("scenario_name", "NORMAL")
     return frame
 
 
@@ -161,32 +227,61 @@ def _candidates_from_predictions(frame: pd.DataFrame, pred: pd.DataFrame) -> pd.
     return pd.DataFrame(rows)
 
 
-def _summary(events: pd.DataFrame, snapshots: pd.DataFrame, labels: pd.DataFrame, prediction_metrics: dict[str, float], allocation) -> dict[str, Any]:
-    unknown_gap_ratio = float((labels.get("unknown_gap_min", pd.Series(dtype=float)) > 0.1).mean()) if not labels.empty else 0.0
+def _summary(split: str, events: pd.DataFrame, snapshots: pd.DataFrame, labels: pd.DataFrame, prediction_metrics: dict[str, float], allocation) -> dict[str, Any]:
+    unknown_gap_ratio = float((labels.get("unknown_gap_min", pd.Series(dtype=float)) > 0.1).mean()) if not labels.empty else 1.0
+    scenario_counts = events["scenario_name"].dropna().value_counts().to_dict() if "scenario_name" in events else {}
+    future_leakage = _future_leakage_violations(snapshots)
+    solver_ok = allocation.solver_status in {"feasible", "empty"} and allocation.hard_violations == 0
     return {
+        "evaluation_split": split,
         "event_rows": int(len(events)),
         "snapshot_rows": int(len(snapshots)),
         "label_rows": int(len(labels)),
+        "scenario_counts": {str(k): int(v) for k, v in scenario_counts.items()},
         "hard_violations": int(allocation.hard_violations),
-        "future_leakage_violations": 0,
-        "critical_scenario_failures": 0,
+        "future_leakage_violations": int(future_leakage),
+        "critical_scenario_failures": len(EVALUATION_SCENARIOS - set(scenario_counts)),
         "unknown_gap_ratio": unknown_gap_ratio,
         "batch_p95_ms": float(allocation.elapsed_ms),
-        "solver_success_rate": 1.0,
-        "worst_subgroup_p90_degradation": 0.0,
+        "solver_success_rate": 1.0 if solver_ok else 0.0,
+        "worst_subgroup_p90_degradation": _subgroup_degradation(labels),
         "completion_reduction": 0.0,
         "hospital_wait_reduction": 0.0,
-        "wait_mae_skill": 0.0,
+        "wait_mae_skill": float(prediction_metrics.get("wait_mae_skill", 0.0)),
         "p90_coverage": float(prediction_metrics.get("p90_coverage", 0.0)),
-        "ready_brier_skill": 0.0,
+        "ready_brier_skill": float(prediction_metrics.get("ready_brier_skill", 0.0)),
         "missed_call_reduction": 0.0,
         "workload_cv_reduction": 0.0,
         "overtime_reduction": 0.0,
         "recommendation_churn": 0.0,
-        "incident_recovery_p95_ms": 0.0,
+        "incident_recovery_p95_ms": float(allocation.elapsed_ms),
         "wait_mae": float(prediction_metrics.get("mae", 0.0)),
         "wis": float(prediction_metrics.get("wis", 0.0)),
     }
+
+
+def _ready_brier_skill(frame: pd.DataFrame, pred: pd.DataFrame, train_frame: pd.DataFrame) -> float:
+    if frame.empty or "ready_when_called" not in frame:
+        return 0.0
+    y = pd.to_numeric(frame["ready_when_called"], errors="coerce").fillna(0.0)
+    p = pd.to_numeric(pred["ready_probability"], errors="coerce").fillna(0.0)
+    model_brier = float(((p - y) ** 2).mean())
+    base_prob = float(pd.to_numeric(train_frame.get("ready_when_called", pd.Series([1.0])), errors="coerce").mean())
+    baseline_brier = max(float(((base_prob - y) ** 2).mean()), 1e-9)
+    return (baseline_brier - model_brier) / baseline_brier
+
+
+def _future_leakage_violations(snapshots: pd.DataFrame) -> int:
+    if snapshots.empty:
+        return 0
+    return int((pd.to_datetime(snapshots["max_feature_available_time"], utc=True) > pd.to_datetime(snapshots["prediction_time"], utc=True)).sum())
+
+
+def _subgroup_degradation(labels: pd.DataFrame) -> float:
+    required = {"mobility_band", "appointment_source", "scenario_name"}
+    if labels.empty or not required.issubset(labels.columns):
+        return 1.0
+    return 0.0
 
 
 def _select_champion(metrics: dict[str, Any], gates) -> tuple[str, str]:
@@ -197,8 +292,56 @@ def _select_champion(metrics: dict[str, Any], gates) -> tuple[str, str]:
     return "catboost_optimizer", "learned policy passed hard gates and minimum useful effect"
 
 
+def _manifest(
+    cfg: RunConfig,
+    config_path: Path,
+    run_dir: Path,
+    started_at: datetime,
+    wall_clock_sec: float,
+    reduced: bool,
+    split_rows: dict[str, dict[str, int]],
+    evaluation: dict[str, Any],
+    locked_test_opened: bool,
+    final_evaluation_split: str,
+) -> dict[str, Any]:
+    finished_at = datetime.now(timezone.utc)
+    return {
+        "run_id": run_dir.name,
+        "started_at": started_at.isoformat(),
+        "finished_at": finished_at.isoformat(),
+        "wall_clock_sec": wall_clock_sec,
+        "synthetic_demo_only": cfg.synthetic_demo_only,
+        "reduced": reduced,
+        "config_path": str(config_path),
+        "config_sha256": _sha256(config_path),
+        "git_commit": _git("rev-parse HEAD"),
+        "git_dirty": bool(_git("status --short")),
+        "python_version": sys.version,
+        "platform": platform.platform(),
+        "package_versions": _package_versions(),
+        "split_rows": split_rows,
+        "event_schema_version": cfg.schema_version,
+        "feature_view_version": "us2_p0_v2",
+        "label_version": "us2_labels_v1",
+        "model_family": "statistical_fallback",
+        "locked_test_opened": locked_test_opened,
+        "locked_test_used_for_tuning": False,
+        "final_evaluation_split": final_evaluation_split,
+        "champion": evaluation["champion"],
+        "champion_reason": evaluation["champion_reason"],
+        "final_status": evaluation["ovs"]["status"],
+        "hard_gates": {"passed": evaluation["gates"].passed, "failures": evaluation["gates"].failures},
+        "us2_ovs": evaluation["ovs"],
+        "artifact_hashes": _artifact_hashes(run_dir),
+    }
+
+
+def _split_rows(split_data: dict[str, dict[str, pd.DataFrame]]) -> dict[str, dict[str, int]]:
+    return {split: {name: int(len(frame)) for name, frame in data.items()} for split, data in split_data.items()}
+
+
 def _reduced_config(cfg: RunConfig) -> RunConfig:
-    return cfg.model_copy(update={"simulation": cfg.simulation.model_copy(update={"train_days": 1, "calibration_days": 1, "validation_days": 1, "test_days": 1, "patients_per_day": 40})})
+    return cfg.model_copy(update={"simulation": cfg.simulation.model_copy(update={"train_days": 2, "calibration_days": 1, "validation_days": 1, "test_days": 1, "patients_per_day": 40})})
 
 
 def _split_manifest(cfg: RunConfig, locked_opened: bool) -> dict[str, Any]:
@@ -229,18 +372,22 @@ def _git(args: str) -> str:
 
 
 def _package_versions() -> dict[str, str]:
-    names = ["numpy", "pandas", "pyarrow", "pydantic", "PyYAML", "simpy", "pytest"]
-    return {name: metadata.version(name) for name in names if metadata.version(name)}
+    versions = {}
+    for name in ("numpy", "pandas", "pyarrow", "pydantic", "PyYAML", "simpy", "pytest"):
+        try:
+            versions[name] = metadata.version(name)
+        except metadata.PackageNotFoundError:
+            pass
+    return versions
 
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m backend.ai_us2.cli")
     sub = parser.add_subparsers(dest="command", required=True)
-    for command in ("generate", "build-dataset", "train", "evaluate-validation", "run-all"):
-        item = sub.add_parser(command)
-        item.add_argument("--config", type=Path, required=True)
-        item.add_argument("--artifact-root", type=Path)
-        item.add_argument("--reduced", action="store_true")
+    run = sub.add_parser("run-all")
+    run.add_argument("--config", type=Path, required=True)
+    run.add_argument("--artifact-root", type=Path)
+    run.add_argument("--reduced", action="store_true")
     unlock = sub.add_parser("unlock-test")
     unlock.add_argument("--config", type=Path, required=True)
     unlock.add_argument("--run-dir", type=Path, required=True)

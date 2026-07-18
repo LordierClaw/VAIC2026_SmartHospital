@@ -9,26 +9,31 @@ from .contracts import AllocationResult
 READINESS_PROBABILITY_FLOOR = 0.55
 
 
-def allocate_next_destinations(candidates: pd.DataFrame, timeout_ms: int, policy: str = "model") -> AllocationResult:
+def allocate_next_destinations(
+    candidates: pd.DataFrame,
+    timeout_ms: int,
+    policy: str = "model",
+    readiness_probability_floor: float = READINESS_PROBABILITY_FLOOR,
+) -> AllocationResult:
     started = time.perf_counter()
     try:
-        result = _assign(candidates, policy_name=policy)
+        result = _assign(candidates, policy_name=policy, readiness_probability_floor=readiness_probability_floor)
         result.elapsed_ms = (time.perf_counter() - started) * 1000
         if result.elapsed_ms > timeout_ms:
-            return greedy_fallback(candidates)
+            return greedy_fallback(candidates, readiness_probability_floor=readiness_probability_floor)
         return result
     except Exception:
-        return greedy_fallback(candidates)
+        return greedy_fallback(candidates, readiness_probability_floor=readiness_probability_floor)
 
 
-def greedy_fallback(candidates: pd.DataFrame) -> AllocationResult:
+def greedy_fallback(candidates: pd.DataFrame, readiness_probability_floor: float = READINESS_PROBABILITY_FLOOR) -> AllocationResult:
     started = time.perf_counter()
-    result = _assign(candidates, policy_name="workload_ahead_fallback", fallback=True)
+    result = _assign(candidates, policy_name="workload_ahead_fallback", fallback=True, readiness_probability_floor=readiness_probability_floor)
     result.elapsed_ms = (time.perf_counter() - started) * 1000
     return result
 
 
-def _assign(candidates: pd.DataFrame, policy_name: str, fallback: bool = False) -> AllocationResult:
+def _assign(candidates: pd.DataFrame, policy_name: str, fallback: bool = False, readiness_probability_floor: float = READINESS_PROBABILITY_FLOOR) -> AllocationResult:
     if candidates.empty:
         return AllocationResult(assignments=[], solver_status="empty", policy_name=policy_name)
     frame = candidates.copy()
@@ -39,7 +44,7 @@ def _assign(candidates: pd.DataFrame, policy_name: str, fallback: bool = False) 
     assignments: list[dict] = []
     for patient_id, group in frame.sort_values(["priority", "patient_id"], ascending=[False, True]).groupby("patient_id", sort=False):
         ready_probability = pd.to_numeric(group.get("ready_probability", pd.Series([1.0])), errors="coerce").fillna(1.0).max()
-        if ready_probability < READINESS_PROBABILITY_FLOOR:
+        if ready_probability < readiness_probability_floor:
             assignments.append({"patient_id": patient_id, "action": "WAIT_RETURN", "reason": "low_readiness"})
             continue
         chosen = None

@@ -64,6 +64,24 @@ def test_arrival_to_queue_admin_time_is_known_other_not_unknown_gap() -> None:
     assert row.time_conservation_ok is True
 
 
+def test_patient_not_ready_delay_is_not_hospital_wait() -> None:
+    events = pd.DataFrame([
+        _event("DEPARTED_LOCATION", 0),
+        _event("ARRIVED_LOCATION", 5),
+        _event("QUEUE_JOINED", 5),
+        _event("PATIENT_NOT_READY", 10),
+        _event("PATIENT_RETURNED", 15),
+        _event("PATIENT_CALLED", 15),
+        _event("SERVICE_STARTED", 16),
+        _event("SERVICE_COMPLETED", 20),
+    ])
+    _, labels = build_datasets(events, config=None)
+    row = labels.iloc[0]
+    assert row.patient_self_delay_min == 5
+    assert row.hospital_caused_wait_min == 6
+    assert row.unknown_gap_min == 0
+
+
 def test_future_sentinel_is_rejected() -> None:
     snapshots = pd.DataFrame({
         "prediction_time": [pd.Timestamp("2026-07-18T01:00:00Z")],
@@ -71,6 +89,14 @@ def test_future_sentinel_is_rejected() -> None:
     })
     with pytest.raises(AssertionError, match="future leakage"):
         assert_no_future_leakage(snapshots)
+
+
+def test_clock_skew_rows_are_rejected_by_builder() -> None:
+    events = pd.DataFrame([
+        _event("ROUTE_RECOMMENDED", 0, quality_flags=["CLOCK_SKEW_INJECTED"]),
+    ])
+    with pytest.raises(ValueError, match="CLOCK_SKEW_INJECTED"):
+        build_datasets(events, config=None)
 
 
 def test_pathway_complexity_features_are_derived_not_latent() -> None:

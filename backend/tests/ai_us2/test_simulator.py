@@ -28,6 +28,7 @@ def test_validation_contains_real_action_sequences() -> None:
         "TEMPORARY_LEAVE_ENDED",
     }
     assert required.issubset(set(events["event_type"]))
+    assert {"NORMAL", "BEHAVIOR", "INCIDENT"}.issubset(set(events["scenario_name"].dropna()))
 
 
 def test_service_complexity_is_not_constant() -> None:

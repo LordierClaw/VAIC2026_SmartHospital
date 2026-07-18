@@ -31,6 +31,14 @@ def test_low_readiness_patient_is_not_forced_into_immediate_capacity() -> None:
     assert by_patient["p3"]["action"] in {"WAIT_RETURN", "REMIND_AND_REEVALUATE"}
 
 
+def test_readiness_floor_is_configurable() -> None:
+    candidates = _candidates()
+    candidates.loc[candidates.patient_id == "p1", "ready_probability"] = 0.7
+    result = allocate_next_destinations(candidates, timeout_ms=400, readiness_probability_floor=0.8)
+    by_patient = {row["patient_id"]: row for row in result.assignments}
+    assert by_patient["p1"]["action"] == "WAIT_RETURN"
+
+
 def test_ineligible_candidate_is_never_selected() -> None:
     candidates = _candidates()
     candidates.loc[(candidates.patient_id == "p1") & (candidates.resource_id == "LAB-A"), "eligible"] = False
