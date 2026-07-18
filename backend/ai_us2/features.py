@@ -94,6 +94,7 @@ def _build_labels(events: pd.DataFrame) -> pd.DataFrame:
         hospital_wait = minutes_between(queue_joined or arrived, service_started)
         service_duration = minutes_between(service_started, service_completed)
         step_elapsed = minutes_between(departed or queue_joined, service_completed or service_started)
+        known_other = minutes_between(arrived, queue_joined)
         labels = {
             "decision_id": f"{encounter_id}-{service_group_id}",
             "encounter_id": encounter_id,
@@ -111,7 +112,7 @@ def _build_labels(events: pd.DataFrame) -> pd.DataFrame:
             "result_tat_min": minutes_between(service_completed, result_ready),
             "service_start_clock_actual": service_started,
             "step_elapsed_min": step_elapsed,
-            "known_other_min": 0.0,
+            "known_other_min": known_other,
             "is_censored": pd.isna(service_started) or pd.isna(service_completed),
             "label_available": not (pd.isna(service_started) or pd.isna(service_completed)),
         }

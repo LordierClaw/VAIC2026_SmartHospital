@@ -49,6 +49,21 @@ def test_self_delay_is_not_hospital_wait_or_active_travel() -> None:
     assert row.hospital_caused_wait_min == 10
 
 
+def test_arrival_to_queue_admin_time_is_known_other_not_unknown_gap() -> None:
+    events = pd.DataFrame([
+        _event("DEPARTED_LOCATION", 0),
+        _event("ARRIVED_LOCATION", 5),
+        _event("QUEUE_JOINED", 6),
+        _event("SERVICE_STARTED", 16),
+        _event("SERVICE_COMPLETED", 21),
+    ])
+    _, labels = build_datasets(events, config=None)
+    row = labels.iloc[0]
+    assert row.known_other_min == 1
+    assert row.unknown_gap_min == 0
+    assert row.time_conservation_ok is True
+
+
 def test_future_sentinel_is_rejected() -> None:
     snapshots = pd.DataFrame({
         "prediction_time": [pd.Timestamp("2026-07-18T01:00:00Z")],
