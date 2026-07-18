@@ -16,6 +16,7 @@
 - `backend/ai_us2` đã có pipeline offline synthetic: simulator → feature/label → CatBoost MultiQuantile hoặc statistical fallback → calibration → optimizer → report/notebook.
 - Web runtime đã nối US2 cho **next-room recommendation**: khi `US2_AI_RUN_DIR` trỏ tới run có `manifest.final_status=ACCEPTED/PASSED`, backend trả `recommendation_source=model`, `model_family`, `ai_wait_p50_min`, `ai_wait_p90_min`, `ready_probability` và dùng score model để chọn `recommended_room_id`.
 - Nếu artifact không sẵn sàng hoặc bị tắt bằng `US2_AI_ENABLED=0`, backend giữ fallback `queue_wait_min + travel_min`; audit event vẫn ghi `recommendation_source=heuristic_fallback`.
+- Gate subgroup hiện đo p90 completion proxy của policy model so với current heuristic theo scenario/mobility/appointment source, để bắt nhóm bị model làm xấu đi thay vì reject vì raw synthetic label phân tán khác nhau giữa scenario.
 - Tất cả kết quả hiện vẫn là `synthetic_demo_only=true`. UI triển khai để demo AI vận hành, không phải model clinical hay bằng chứng real-world.
 
 ## 0. Quyết định kiến trúc
@@ -1807,7 +1808,7 @@ Với metric “càng thấp càng tốt” đảo dấu tương ứng. Report l
 - 0 hard-constraint/invalid-candidate violation;
 - 100% invariant quan trọng và future-leakage test pass;
 - không critical scenario fail;
-- p90 subgroup không xấu hơn baseline quá `5%` trong MVP synthetic;
+- p90 subgroup của policy model không xấu hơn current heuristic quá `5%` trong MVP synthetic;
 - audit reconstruction đạt ngưỡng;
 - locked test chưa từng dùng để tune;
 - latency và solver success đạt profile triển khai.
@@ -1822,7 +1823,7 @@ Các ngưỡng là project defaults, phải khóa trước khi mở test:
 | --- | --- |
 | Wait/service/TAT predictor | MAE/WQL tốt hơn best baseline `≥10%`; p90 coverage trong `87–93%`; không subgroup trọng yếu có MAE ratio >`1,20` khi đủ mẫu. |
 | Load forecast | MASE `<1`; WQL tốt hơn seasonal/EWMA `≥10%` ở horizon vận hành. |
-| Route optimizer | Hard violation `=0`; replay/simulation giảm completion time `≥8%`; không tăng p90 subgroup >`5%`; solver success `≥99,9%`. |
+| Route optimizer | Hard violation `=0`; replay/simulation giảm completion time `≥8%`; không tăng p90 subgroup so với current heuristic >`5%`; solver success `≥99,9%`. |
 | Workload balance | Overtime không tăng; workload dispersion không xấu hơn baseline và đạt margin vận hành đã duyệt. |
 | Stability | Replan không cần thiết giảm; không route thrashing trong incident pack. |
 | Latency | Đạt SLO mục 1.4 dưới load target và fault injection. |

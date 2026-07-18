@@ -101,21 +101,27 @@ def scenario_metrics(frame: pd.DataFrame, pred: pd.DataFrame, baseline_pred: pd.
     return pd.DataFrame(rows)
 
 
-def subgroup_metrics(outcomes: pd.DataFrame, group_columns: list[str]) -> pd.DataFrame:
+def subgroup_metrics(outcomes: pd.DataFrame, group_columns: list[str], baseline_outcomes: pd.DataFrame | None = None) -> pd.DataFrame:
     rows = []
     for column in group_columns:
         if column not in outcomes:
             continue
         for value, group in outcomes.groupby(column, dropna=False):
             completion = pd.to_numeric(group["completion_time_min"], errors="coerce")
-            rows.append({
+            row = {
                 "group_column": column,
                 "group_value": str(value),
                 "n": int(len(group)),
                 "p90_completion_min": float(completion.quantile(0.9)),
                 "mean_completion_min": float(completion.mean()),
                 "insufficient_evidence": bool(len(group) < 50),
-            })
+            }
+            if baseline_outcomes is not None and "completion_time_min" in baseline_outcomes:
+                baseline_completion = pd.to_numeric(baseline_outcomes.loc[group.index, "completion_time_min"], errors="coerce")
+                baseline_p90 = max(float(baseline_completion.quantile(0.9)), 1e-9)
+                row["current_heuristic_p90_completion_min"] = baseline_p90
+                row["relative_p90_degradation_vs_current"] = max(0.0, (row["p90_completion_min"] - baseline_p90) / baseline_p90)
+            rows.append(row)
     return pd.DataFrame(rows)
 
 

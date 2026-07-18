@@ -137,7 +137,7 @@ flowchart TD
 | 8 | Bác sĩ ghi triệu chứng, ghi chú, chẩn đoán và chỉ định | Bác sĩ | `clinical_consultation_completed`, `lab_ordered` | **Đã có** dạng text + catalog | AI không gợi ý chỉ định/chẩn đoán; bác sĩ quyết định, **US2** chỉ tối ưu lộ trình sau đó. |
 | 9 | Backend ánh xạ dịch vụ sang phòng | Backend | Một `CareTask` cho mỗi dịch vụ; nhóm suy ra theo `(encounter_id, room_id)` | **Đã có** | Không cần AI. |
 | 10 | Tạo lượt tái khám bị khóa | Backend | Follow-up `blocked`, dependencies trỏ tới từng task | **Đã có** | Không cần AI. |
-| 11 | Xếp hạng các phòng còn phải đến | Backend + patient UI | `recommended_room_id`, wait/travel/score | **Heuristic** cập nhật mỗi 5 giây | **US2 — ưu tiên cao nhất**. |
+| 11 | Xếp hạng các phòng còn phải đến | Backend + patient UI | `recommended_room_id`, wait/travel/score, `recommendation_source` | **AI-backed demo** khi có artifact accepted; fallback heuristic cập nhật mỗi 5 giây | **US2 — ưu tiên cao nhất**. |
 | 12 | Bệnh nhân chọn phòng gợi ý hoặc phòng khác hợp lệ | Bệnh nhân | `route_selected` | **Đã có** | **US2** học từ lựa chọn/override; quyết định cuối vẫn thuộc người bệnh. |
 | 13 | Chọn phòng đồng thời vào hàng chờ | Backend | Cả nhóm `queued → arrived`, chung `queue_number` | **Đã có** | Không cần AI. |
 | 14 | Phòng gọi số và xác nhận vào phòng | Nhân viên y tế (`ops`) / bác sĩ phụ trách | `patient_called`, `service_started` | **Đã có** | Không cần AI. |
@@ -762,7 +762,7 @@ US2 gồm hai thời điểm ra quyết định:
 | Baseline hiện tại | Bác sĩ có ít ca hoạt động nhất; phòng có `queue_wait + travel` nhỏ nhất. |
 | Dữ liệu hiện có | Task/event, queue, room/floor, catalog, staff/shift và route selection; phần lớn lịch sử là synthetic. |
 | Còn thiếu | Sơ đồ node–edge thật, queue snapshot tại prediction time, ca trực live, thiết bị/downtime, duration phân phối thật, điều kiện chuẩn bị có cấu trúc và kết quả đúng TAT. |
-| Metric chính | Giảm tổng thời gian ca khám và thời gian chờ; tỷ lệ hoàn tất trước giờ dự kiến; sai số ETA; tỷ lệ chấp nhận gợi ý; không làm tăng chờ ở subgroup. |
+| Metric chính | Giảm tổng thời gian ca khám và thời gian chờ; tỷ lệ hoàn tất trước giờ dự kiến; sai số ETA; tỷ lệ chấp nhận gợi ý; không làm tăng p90 completion proxy ở subgroup so với current heuristic. |
 
 Ràng buộc an toàn: bác sĩ là người duy nhất quyết định dịch vụ cần làm; người bệnh được chọn phòng khác trong danh sách hợp lệ; AI không được chuyển dịch vụ sang phòng không tương thích hoặc bỏ qua dependency/chuẩn bị.
 

@@ -181,7 +181,17 @@ def _evaluate_split(
         readiness_probability_floor=cfg.optimizer.readiness_probability_floor,
     )
     policy_metrics["policy_name"] = allocation.policy_name
-    summary = _summary(split, data["events"], data["snapshots"], data["labels"], prediction_metrics, policy_metrics, allocation)
+    summary = _summary(
+        split,
+        data["events"],
+        data["snapshots"],
+        data["labels"],
+        prediction_metrics,
+        policy_metrics,
+        allocation,
+        current_outcomes,
+        model_outcomes,
+    )
     gates = evaluate_hard_gates(summary, cfg)
     ovs = compute_us2_ovs(summary, gates)
     summary["us2_ovs_score"] = ovs["score"]
@@ -193,7 +203,7 @@ def _evaluate_split(
         "policy_metrics": policy_metrics,
         "calibration_bins": calibration_bins(frame, pred),
         "scenario_metrics": scenario_metrics(frame, pred, baseline_pred),
-        "subgroup_metrics": subgroup_metrics(model_outcomes, ["scenario_name", "mobility_band", "appointment_source"]),
+        "subgroup_metrics": subgroup_metrics(model_outcomes, ["scenario_name", "mobility_band", "appointment_source"], current_outcomes),
         "ablation_metrics": ablation_metrics(train_frame, calibration_frame, frame, baseline),
         "feature_importance": bundle.feature_importance(),
         "allocation": allocation,
@@ -286,6 +296,8 @@ def _summary(
     prediction_metrics: dict[str, float],
     policy_metrics: dict[str, float],
     allocation,
+    current_outcomes: pd.DataFrame,
+    model_outcomes: pd.DataFrame,
 ) -> dict[str, Any]:
     unknown_gap_ratio = float((labels.get("unknown_gap_min", pd.Series(dtype=float)) > 0.1).mean()) if not labels.empty else 1.0
     scenario_counts = events["scenario_name"].dropna().value_counts().to_dict() if "scenario_name" in events else {}
@@ -303,7 +315,7 @@ def _summary(
         "unknown_gap_ratio": unknown_gap_ratio,
         "batch_p95_ms": float(allocation.elapsed_ms),
         "solver_success_rate": 1.0 if solver_ok else 0.0,
-        "worst_subgroup_p90_degradation": _subgroup_degradation(labels),
+        "worst_subgroup_p90_degradation": _subgroup_policy_degradation(current_outcomes, model_outcomes),
         "completion_reduction": float(policy_metrics.get("completion_reduction", 0.0)),
         "hospital_wait_reduction": float(policy_metrics.get("hospital_wait_reduction", 0.0)),
         "wait_mae_skill": float(prediction_metrics.get("wait_mae_skill", 0.0)),
@@ -336,18 +348,19 @@ def _future_leakage_violations(snapshots: pd.DataFrame) -> int:
     return int((pd.to_datetime(snapshots["max_feature_available_time"], utc=True) > pd.to_datetime(snapshots["prediction_time"], utc=True)).sum())
 
 
-def _subgroup_degradation(labels: pd.DataFrame) -> float:
-    required = {"mobility_band", "appointment_source", "scenario_name", "step_elapsed_min"}
-    if labels.empty or not required.issubset(labels.columns):
+def _subgroup_policy_degradation(current_outcomes: pd.DataFrame, model_outcomes: pd.DataFrame) -> float:
+    required = {"completion_time_min", "scenario_name", "mobility_band", "appointment_source"}
+    if current_outcomes.empty or model_outcomes.empty or not required.issubset(current_outcomes.columns) or not required.issubset(model_outcomes.columns):
         return 1.0
-    global_p90 = max(float(pd.to_numeric(labels["step_elapsed_min"], errors="coerce").quantile(0.9)), 1e-9)
     worst = 0.0
     for column in ("mobility_band", "appointment_source", "scenario_name"):
-        for _, group in labels.groupby(column, dropna=False):
+        for _, group in model_outcomes.groupby(column, dropna=False):
             if len(group) < 50:
                 continue
-            group_p90 = float(pd.to_numeric(group["step_elapsed_min"], errors="coerce").quantile(0.9))
-            worst = max(worst, (group_p90 - global_p90) / global_p90)
+            baseline = current_outcomes.loc[group.index]
+            model_p90 = float(pd.to_numeric(group["completion_time_min"], errors="coerce").quantile(0.9))
+            baseline_p90 = max(float(pd.to_numeric(baseline["completion_time_min"], errors="coerce").quantile(0.9)), 1e-9)
+            worst = max(worst, (model_p90 - baseline_p90) / baseline_p90)
     return max(0.0, worst)
 
 
