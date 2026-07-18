@@ -1,0 +1,56 @@
+schema_version: "2.0"
+synthetic_demo_only: true
+timezone: "Asia/Bangkok"
+max_active_patients: 100
+max_candidates_per_patient: 8
+locked_test_seed: 999
+artifact_root: "artifacts/us2"
+
+simulation:
+  train_days: 8
+  calibration_days: 2
+  validation_days: 3
+  test_days: 3
+  patients_per_day: 240
+  start_date: "2026-06-01"
+  train_seed: 101
+  calibration_seed: 201
+  validation_seed: 301
+  normal_scenario_share: 0.55
+  behavior_scenario_share: 0.30
+  incident_scenario_share: 0.15
+
+models:
+  quantiles: [0.1, 0.5, 0.9]
+  thread_count: 8
+  random_seed: 20260718
+  presets:
+    fast: {iterations: 200, depth: 6, learning_rate: 0.08, l2_leaf_reg: 3.0}
+    balanced: {iterations: 450, depth: 7, learning_rate: 0.05, l2_leaf_reg: 5.0}
+    robust: {iterations: 650, depth: 8, learning_rate: 0.035, l2_leaf_reg: 8.0}
+  early_stopping_rounds: 50
+
+tuning:
+  max_presets: 3
+  max_ablations: 3
+  min_relative_improvement: 0.01
+  stop_after_non_improving_runs: 2
+  hard_stop_minute: 225
+
+optimizer:
+  horizon_min: 60
+  timeout_ms: 400
+  replan_margin_min: 5.0
+  projected_assignment_ttl_min: 10
+  readiness_probability_floor: 0.55
+
+release_gates:
+  max_unknown_gap_ratio: 0.02
+  min_wait_mae_skill: 0.05
+  p90_coverage_min: 0.85
+  p90_coverage_max: 0.95
+  min_ready_brier_skill: 0.0
+  min_completion_reduction: 0.05
+  max_subgroup_p90_degradation: 0.05
+  max_hard_violations: 0
+  max_batch_p95_ms: 500
